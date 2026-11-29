@@ -113,7 +113,7 @@ python app.py
 python selftest.py
 ```
 
-You should see `ALL 177 CHECKS PASSED`. This runs the whole pipeline against the fake
+You should see `ALL 183 CHECKS PASSED`. This runs the whole pipeline against the fake
 socket — it never contacts Sarvam, so it uses no credits and doesn't need a key yet.
 If this passes, your install is good and any remaining problem is the key or the mic.
 
@@ -483,7 +483,7 @@ partial and final events, `vad.speech_start` / `vad.speech_end` timing, all four
 modes, Hindi-pinned vs auto-detect, `fast` vs `balanced`, and the stop path. Transcription
 accuracy was correct on every run.
 
-Tested here, automatically (`selftest.py`, 177 checks): the browser protocol, ordering, the
+Tested here, automatically (`selftest.py`, 183 checks): the browser protocol, ordering, the
 50 ms audio frames, every byte of audio reaching `audio.wav`, reconnect after a dropped
 socket, a refused session producing a readable error, parameter validation, and the stop
 path (the last utterance's final is delivered before the page is closed). The audio

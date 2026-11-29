@@ -51,9 +51,25 @@ Verified in the sandbox:
 **Not run here (please run on Windows):**
 - The full `selftest.py`. The sandbox has no FastAPI or websockets and no network to install
   them, so the socket scenarios, including the new stop-flush one, have not been run.
-  Expected: `ALL 177 CHECKS PASSED`.
+  Expected: `ALL 183 CHECKS PASSED`.
 - `python eval_claims.py` against the **real** Sarvam model. That is the number that matters;
   the fake model only proves the plumbing.
+
+## v11.1: after the first real-model run
+
+First real-model run (`eval_claims.py`, Sarvam, no search): recall 20/20, categories
+23/23, priority 5/5, **precision 89%**. The 3 bad flags were all the *listener's* lines:
+"70% deficiency ka source kya hai?", "do you have clinical trial data ...?", and the CTO
+echoing "60% productivity increase sounds impressive". Two mechanical guards were added:
+
+- **Asked, not claimed:** if the words a claim came from sit in a sentence ending in "?",
+  it is dropped.
+- **Echo:** a claim with the same numbers and a shared content word as an earlier claim is
+  dropped as a repeat.
+
+Replaying that run's own model answers through v11.1 gives recall 20/20, precision 100%
+(the three listener lines dropped, no real claim lost). Six self-test checks were added;
+four of them fail on v11.
 
 ## Not changed
 

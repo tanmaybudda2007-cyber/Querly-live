@@ -795,6 +795,23 @@ def claim_engine_checks():
     finally:
         research.notes.chat, research.search = saved_chat, saved_search
 
+    line = "60% productivity increase sounds impressive. How are you measuring it?"
+    check("words from a sentence ending in '?' are a question, not a claim",
+          research.asked_as_question("Also, do you have clinical trial data",
+                                     "Also, do you have clinical trial data for this?"))
+    check("a claim followed by an unrelated question is still a claim",
+          not research.asked_as_question(
+              "our product is completely safe",
+              "Plus, our product is completely safe. Any questions?"))
+    check("a listener echoing a number back repeats the earlier claim",
+          research.restates("60% productivity increase sounds impressive",
+                            ["their employee productivity increased by almost 60%"])
+          is not None and not research.asked_as_question(
+              "60% productivity increase sounds impressive", line))
+    check("a different number is not an echo",
+          research.restates("support costs fell by 80%",
+                            ["their employee productivity increased by almost 60%"]) is None)
+
     import eval_claims
     expected = {"silent_lines": [3], "claims": [
         {"id": "a", "line": 1, "find": ["42"], "allowed": ["unverified"], "must": True},
@@ -840,7 +857,13 @@ def fixture_checks():
             check("conv02: the product's Vitamin D3 claim is not 'supported'",
                   d3.get("category") != "supported" and d3.get("verdict") == "not_searched",
                   d3)
+        if short == "conv02":
+            check("conv02: the listener's '70% ... kya hai?' is dropped as a question",
+                  any("asked as a question" in d["reason"] and "70%" in d["claim"]
+                      for d in dropped), dropped)
         if short == "conv03":
+            check("conv03: the CTO echoing '60% productivity' is dropped as a repeat",
+                  any("repeats an earlier claim" in d["reason"] for d in dropped), dropped)
             check("conv03: '60%' for the 50% claim is dropped by the number guard",
                   any("60%" in d["claim"] and "50%" in (d.get("evidence") or "")
                       for d in dropped), dropped)

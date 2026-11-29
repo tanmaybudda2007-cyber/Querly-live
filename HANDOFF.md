@@ -69,7 +69,7 @@ drop a word of transcription. This is a hard requirement, not a preference.
 | `check_factcheck.py` | Probe: is a claim extracted, searched and judged? Prints the whole chain. |
 | `check_live.py` | Probe: the whole app, live, with a timeline and latency summary. |
 | `check_web.py` | One real Tavily call, to prove the key works on this machine. |
-| `selftest.py` | 177 checks. Starts fake services in-process; needs no keys. |
+| `selftest.py` | 183 checks. Starts fake services in-process; needs no keys. |
 | `eval_claims.py` | Scores the claim engine on `fixtures/` against `fixtures/expected.json`: recall, category, priority, precision. Real model by default, no search credits unless `--search`. |
 | `fixtures/` | Real test conversations (one utterance per line), `expected.json`, and the tester's notes. |
 | `CHANGES_v11.md` | What v11 changed and why, for the team. |
@@ -115,7 +115,7 @@ These are the product. If you change behaviour, preserve them or ask first.
 
 ## 5. Current state — verified
 
-**Version:** v11. `selftest.py`: **177 checks**. In the v11 sandbox only the sections that
+**Version:** v11. `selftest.py`: **183 checks**. In the v11 sandbox only the sections that
 do not need FastAPI/websockets could be run (notes, retrieval, research, claim engine,
 industry, fixtures: all passing, the last two via an in-process stand-in for the fakes).
 The socket scenarios, including the new stop-flush one, must be confirmed on Windows.

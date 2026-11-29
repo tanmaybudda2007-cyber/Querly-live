@@ -522,6 +522,47 @@ def numbers_said(claim_text, said_text):
     return sorted(numbers_in(claim_text) - numbers_in(said_text, words=True))
 
 
+_SENTENCE = re.compile(r"[^.?!\u0964]+[.?!\u0964]*")
+
+
+def asked_as_question(evidence, line_text):
+    """True when the words the claim was taken from were asked, not asserted.
+
+    In the first real-model run the listener's questions ("70% deficiency ka source kya
+    hai?", "do you have clinical trial data ...?") came back as claims, despite the prompt.
+    Decided from the punctuation of the transcript, not by asking the model again.
+    """
+    if "?" in (evidence or ""):
+        return True
+    needle = _tokens(evidence)
+    if not needle or not line_text:
+        return False
+    best, best_score = None, 0
+    for sentence in _SENTENCE.findall(line_text):
+        score = _longest_run(needle, _tokens(sentence))
+        if score > best_score:
+            best, best_score = sentence, score
+    return bool(best) and best.strip().endswith("?")
+
+
+def _stems(text):
+    return {t[:6] for t in _tokens(text) if len(t) >= 5 and not t.isdigit()}
+
+
+def restates(claim_text, earlier_texts):
+    """The earlier claim this one repeats, if any: same numbers and a shared content
+    word. Catches a listener echoing a figure back ("60% productivity increase sounds
+    impressive") after the speaker's original "productivity increased by almost 60%"."""
+    numbers = numbers_in(claim_text)
+    if not numbers:
+        return None
+    stems = _stems(claim_text)
+    for earlier in earlier_texts:
+        if numbers_in(earlier) == numbers and stems & _stems(earlier):
+            return earlier
+    return None
+
+
 class ClaimChecker:
     """Collects transcript lines, pulls out checkable claims, verifies them."""
 
@@ -774,6 +815,16 @@ class ClaimChecker:
             claim["key"] = locate(claim.get("evidence"), lines)
             said = next((e["text"] for e in lines if e["key"] == claim["key"]), None) \
                 if claim["key"] is not None else None
+            if asked_as_question(claim.get("evidence"), said):
+                dropped.append({"claim": claim["claim"], "evidence": claim.get("evidence"),
+                                "reason": "it was asked as a question, not claimed"})
+                continue
+            echo = restates(claim["claim"], [i["claim"] for i in self.items]
+                            + [c["claim"] for c in fresh])
+            if echo:
+                dropped.append({"claim": claim["claim"], "evidence": claim.get("evidence"),
+                                "reason": "it repeats an earlier claim: %s" % echo[:80]})
+                continue
             missing = numbers_said(claim["claim"], said if said is not None else transcript)
             if missing:
                 dropped.append({"claim": claim["claim"], "evidence": claim.get("evidence"),
