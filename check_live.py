@@ -82,7 +82,8 @@ async def run(report, pcm, seconds, speed, notes_on, checks_on):
                     for item in message.get("items") or []:
                         report.line("  %s  CHECK %s -> %s"
                                     % (clock(at), (item.get("claim") or "")[:52],
-                                       (item.get("verdict") or "").upper()))
+                                       (item.get("category") or item.get("verdict")
+                                        or "").upper()))
                 elif kind in ("error", "notes_error", "lookup_error"):
                     report.line("  %s  !!    %s" % (clock(at),
                                                     (message.get("message") or "")[:80]))
@@ -116,8 +117,16 @@ async def run(report, pcm, seconds, speed, notes_on, checks_on):
             await socket.send(json.dumps({"type": "stop"}))
             stop_at = time.time() - start
             deadline = time.time() + 10
+            extended = False
             while time.time() < deadline:
-                if any(m.get("type") == "closed" for _, m in events):
+                closed = [m for _, m in events if m.get("type") == "closed"]
+                if closed and not closed[0].get("final_checks"):
+                    break
+                if closed and not extended:
+                    # what was said since the last cycle is checked after stop: wait
+                    # for that too, once, for at most 20 s more
+                    deadline, extended = time.time() + 20, True
+                if any(m.get("type") == "final_checks_done" for _, m in events):
                     break
                 await asyncio.sleep(0.05)
             reader_task.cancel()
@@ -179,7 +188,8 @@ async def run(report, pcm, seconds, speed, notes_on, checks_on):
         if checks:
             counts = {}
             for item in checks:
-                counts[item.get("verdict")] = counts.get(item.get("verdict"), 0) + 1
+                label = item.get("category") or item.get("verdict")
+                counts[label] = counts.get(label, 0) + 1
             report.note("%d claim(s) checked: %s" % (len(checks), counts))
     return report
 

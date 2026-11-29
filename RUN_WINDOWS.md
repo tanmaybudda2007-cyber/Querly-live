@@ -113,7 +113,7 @@ python app.py
 python selftest.py
 ```
 
-You should see `ALL 129 CHECKS PASSED`. This runs the whole pipeline against the fake
+You should see `ALL 177 CHECKS PASSED`. This runs the whole pipeline against the fake
 socket — it never contacts Sarvam, so it uses no credits and doesn't need a key yet.
 If this passes, your install is good and any remaining problem is the key or the mic.
 
@@ -248,15 +248,35 @@ transcript is unaffected either way.
 
 ## Live fact-checking
 
-While you talk, the panel pulls out claims that can be checked — a fee, a deadline, a test
-score, a work-hour limit, an eligibility rule — and checks them against the web. Each one
-comes back with a verdict and the source behind it:
+While you talk, the panel lists the claims you should not simply accept, in any industry,
+and puts each one in one of five categories:
 
-- **matches official source** — the official page says the same thing
-- **contradicts official source** — the official page says something different, quoted
-- **could not confirm** — the page did not settle it
-- **no official source found** — nothing official turned up; third-party links are shown
-  as context only
+- **Supported · official source** — an official page states this same claim (quoted).
+- **Contradicted · official source** — an official page says something different (quoted).
+- **Unverified** — nobody has shown evidence yet. This never means "false". It covers the
+  speaker's own claims ("our internal data shows 42%", "completely safe, no side
+  effects") and public facts where no official page settled it.
+- **Needs context** — sounds impressive but gives nothing to check ("phenomenal traction",
+  "thousands of requests", "partnered with the biggest institutions").
+- **Opinion / prediction** — a belief or a forecast ("AI tutors will replace coaching
+  institutes", "$1 trillion by 2030"). Shown so you know it is a view, never flagged as
+  misinformation.
+
+Every claim comes with an **Ask:** line — a short follow-up question built from the
+speaker's own words and numbers ("What was the sample size for the 42%, and was there a
+control group?"). Claims are ordered by **priority**: health and safety absolutes ("no side
+effects", "completely safe") are always **critical**, specific numbers a decision may rest
+on are **high**, vague claims medium, opinions low.
+
+**Only public facts are searched.** A website cannot confirm a salesman's own product
+claim, and searching for one is how a general page about Vitamin D3 once "supported" a
+specific supplement. So the speaker's own claims, vague claims and opinions are listed
+without spending a search credit; only claims about the outside world (a market size, a
+national statistic, a fee, a rule, a dosage) are searched.
+
+**Nothing said just before you press stop is lost.** The checker runs every ~20 s; when you
+stop, whatever was said since the last run is checked too. The button stops instantly and
+the status reads *checking the last claims…* for a second or two while that happens.
 
 **Only an official source can support or contradict a claim.** A consultancy or aggregator
 page is never treated as evidence, however high it ranks. This is the whole point: the
@@ -294,8 +314,8 @@ because MIT's admissions site is on **mitadmissions.org, not mit.edu** — MIT s
 about page — so a plain `.edu` filter would have thrown away the best source on the topic.
 
 **Flags in the transcript.** The line that made the claim gets a dot in its gutter: red
-when the official source contradicts it, amber when it could not be confirmed, green when
-it holds. Click the dot and the panel jumps to that check. A line is only flagged when the
+when an official source contradicts it, amber when it is unverified or needs context, grey
+for an opinion or prediction, green when an official source supports it. Click the dot and the panel jumps to that check. A line is only flagged when the
 claim can be traced back to it — the model is asked to copy the words that stated the claim,
 and if those words do not appear in any line, nothing is flagged rather than guessing at the
 wrong one.
@@ -317,9 +337,17 @@ in the text we actually retrieved. If the model answers from memory instead of t
 quote will not match and the verdict is downgraded to "could not confirm". A confident model
 cannot produce a fake "contradicts".
 
-**Cost and pace.** One search credit per claim, at most two claims per cycle, at most 30 per
-session, checked every ~20 seconds of speech and only when the new text contains a number or
-a rule word (so no model call on small talk). A long meeting uses roughly 10–20 credits.
+**Numbers are checked mechanically.** The model rewrites what was said into a claim, and it
+once took a number from the wrong sentence ("replace 50% of workflows" came back as "60%").
+Every number in a claim must appear in the line it came from, or the claim is dropped. A
+"supported" verdict also needs the claim's number in the quoted text, so a page that is only
+about the same topic cannot support it. Two links from the same site count as one source.
+
+**Cost and pace.** One search credit per *public fact*, at most two per ~20 s cycle and 30 per
+session; everything else costs no search. Facts beyond the per-cycle limit are still listed,
+marked "not searched". A model call happens only when the new speech contains a number, a
+rule word or a claim word (safe, guaranteed, partnered, improved, market…), so small talk
+costs nothing. A long meeting uses roughly 5–15 credits.
 
 **Known limits.** PDFs are not read — admissions pages are often PDFs, so those come back as
 links, not verdicts. Pages that only work with JavaScript are the same. University domains
@@ -377,6 +405,7 @@ Four small probes, one per leg, so a failure tells you *which* leg broke instead
 | `python check_factcheck.py` | Does a claim get pulled out, searched and judged? | Sarvam + Tavily |
 | `python check_live.py` | Does the whole app work, live, end to end? | both |
 | `python selftest.py` | Does all the internal logic still hold? | nothing |
+| `python eval_claims.py` | How many of the claims in `fixtures\` does the real model catch? | Sarvam key |
 
 **Add `--mock` to any probe to run it against local fakes** — no keys, no credits, no
 microphone. That is how to see the shape of the output before spending anything:
@@ -409,6 +438,25 @@ What good numbers look like, from measurements against the live services: first 
 0.3–0.7 s after you start speaking, the last line 0.6 s after you stop, notes in
 0.1–0.6 s, a fact-check verdict in 1–3 s.
 
+## Measuring claim detection on real conversations
+
+`fixtures\` holds conversations that were tested by hand, and `fixtures\expected.json`
+lists what a good panel should show for each: which claims must be caught, which categories
+are acceptable, which must be urgent, and which lines are just the listener asking questions.
+
+```powershell
+python eval_claims.py              # real model, no web search, no Tavily credits
+python eval_claims.py --search     # also search the web for the public facts
+python eval_claims.py --mock       # fakes only: tests the plumbing, not the model
+```
+
+It prints every claim with its category, priority and question, then **recall** (must-catch
+claims caught), **category** (caught claims in an acceptable category), **priority**, and
+**precision** (claims that were expected and not pinned to a question line). Claims "not in
+the expected list" are printed for you to read: some will be fine and belong in
+`expected.json`. To add a conversation: save it as one utterance per line in `fixtures\`,
+add an entry to `expected.json`, and run it again.
+
 ## Latency you should expect
 
 Measured on the live Sarvam service, streaming real Hinglish speech through this exact
@@ -435,7 +483,7 @@ partial and final events, `vad.speech_start` / `vad.speech_end` timing, all four
 modes, Hindi-pinned vs auto-detect, `fast` vs `balanced`, and the stop path. Transcription
 accuracy was correct on every run.
 
-Tested here, automatically (`selftest.py`, 129 checks): the browser protocol, ordering, the
+Tested here, automatically (`selftest.py`, 177 checks): the browser protocol, ordering, the
 50 ms audio frames, every byte of audio reaching `audio.wav`, reconnect after a dropped
 socket, a refused session producing a readable error, parameter validation, and the stop
 path (the last utterance's final is delivered before the page is closed). The audio

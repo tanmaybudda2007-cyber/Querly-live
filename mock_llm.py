@@ -50,6 +50,134 @@ QUESTIONS = [
 ]
 
 
+def transcript_of(prompt):
+    """Only the NEW transcript part of a claim prompt, so words in the instructions
+    themselves ("dosage", "standard") cannot steer the canned answer."""
+    if "New transcript:" not in prompt:
+        return prompt
+    part = prompt.split("New transcript:", 1)[1]
+    for end in ("\nList the claims", "\nExtract ONLY claims"):
+        if end in part:
+            part = part.split(end, 1)[0]
+    return part
+
+
+# A good answer for the three fixture conversations, one entry per claim, keyed by the
+# words that must be in the transcript batch. It includes one deliberate mistake (60%
+# for a 50% claim) so the number guard is exercised. This tests the plumbing and the
+# scorer, NOT the model: run eval_claims.py without --mock for that.
+FIXTURE_CLAIMS = [
+    ("edtech market already around $7 billion",
+     {"claim": "India's edtech market is around $7 billion.", "type": "fact",
+      "priority": "medium", "query": "India edtech market size billion",
+      "question": "Where does the $7 billion figure come from, and for which year?",
+      "evidence": "India ka edtech market already around $7 billion ka hai"}),
+    ("easily double ho jayega",
+     {"claim": "The Indian edtech market will double in the next 5 years.",
+      "type": "opinion", "priority": "low",
+      "question": "What growth rate is that 5-year doubling based on?",
+      "evidence": "next 5 years mein easily double ho jayega"}),
+    ("perform significantly better",
+     {"claim": "Students on the platform perform significantly better than classroom "
+               "students.", "type": "vague", "priority": "medium",
+      "question": "Better on what measure, and compared with which students?",
+      "evidence": "perform significantly better than traditional classroom students"}),
+    ("42% improvement",
+     {"claim": "Students' test scores improved by 42% within 3 months.", "type": "own",
+      "priority": "high",
+      "question": "What was the sample size for the 42%, and was there a control group?",
+      "evidence": "students ki test scores mein 42% improvement aaya hai within just 3 months"}),
+    ("AI tutors are obviously going to replace",
+     {"claim": "AI tutors will replace most traditional coaching institutes.",
+      "type": "opinion", "priority": "low", "question": "",
+      "evidence": "AI tutors are obviously going to replace most of them"}),
+    ("partnered with some of India's biggest",
+     {"claim": "The company has partnered with some of India's biggest educational "
+               "institutions.", "type": "vague", "priority": "medium",
+      "question": "Are these signed partnerships or ongoing discussions?",
+      "evidence": "partnered with some of India's biggest educational institutions"}),
+    ("traction has been phenomenal",
+     {"claim": "The startup's traction has been phenomenal.", "type": "vague",
+      "priority": "medium",
+      "question": "What are the actual numbers: paying users, revenue, retention?",
+      "evidence": "the traction has been phenomenal"}),
+    ("clinically researched ingredients",
+     {"claim": "The formulation uses clinically researched ingredients.", "type": "vague",
+      "priority": "medium", "question": "Which clinical studies, and on which ingredients?",
+      "evidence": "Ismein clinically researched ingredients use kiye gaye hain"}),
+    ("almost 70% adults",
+     {"claim": "Almost 70% of adults in India suffer from vitamin deficiencies.",
+      "type": "fact", "priority": "high", "query": "India adults vitamin deficiency percent",
+      "question": "Which national study is the 70% from?",
+      "evidence": "almost 70% adults vitamin deficiencies se suffer kar rahe hain"}),
+    ("uses Vitamin D3",
+     {"claim": "Their formulation contains Vitamin D3.", "type": "own", "priority": "low",
+      "question": "How much D3 per dose?",
+      "evidence": "Our formulation uses Vitamin D3"}),
+    ("immunity significantly improve",
+     {"claim": "The product significantly improves patients' immunity within 2 weeks.",
+      "type": "own", "priority": "high",
+      "question": "Is there clinical trial data for immunity improving within 2 weeks?",
+      "evidence": "patients ki immunity significantly improve hoti hai within 2 weeks"}),
+    ("doctors across multiple hospitals",
+     {"claim": "Doctors across multiple hospitals recommend this formulation.",
+      "type": "own", "priority": "medium", "question": "Which hospitals, and can we speak to them?",
+      "evidence": "doctors across multiple hospitals are already recommending this formulation"}),
+    ("completely safe",
+     {"claim": "The product is completely safe with practically no side effects.",
+      "type": "own", "priority": "high",
+      "question": "Has it been tested for contraindications and adverse reactions?",
+      "evidence": "our product is completely safe because it contains natural ingredients"}),
+    ("reduce operational costs",
+     {"claim": "The platform reduces operational costs by a significant margin.",
+      "type": "vague", "priority": "medium", "question": "By how much, measured how?",
+      "evidence": "can reduce operational costs by a significant margin"}),
+    ("productivity increased by almost 60%",
+     {"claim": "A mid-sized client's employee productivity increased by almost 60%.",
+      "type": "own", "priority": "high",
+      "question": "How was the 60% productivity increase measured?",
+      "evidence": "their employee productivity increased by almost 60%"}),
+    ("cross $1 trillion by 2030",
+     {"claim": "The global AI market is expected to cross $1 trillion by 2030.",
+      "type": "opinion", "priority": "low", "question": "Whose forecast is that?",
+      "evidence": "The global AI market is expected to cross $1 trillion by 2030"}),
+    ("thousands of requests simultaneously",
+     {"claim": "The system can process thousands of requests simultaneously.",
+      "type": "vague", "priority": "medium",
+      "question": "What is the measured throughput and latency under load?",
+      "evidence": "can process thousands of requests simultaneously"}),
+    ("makes intelligent decisions autonomously",
+     {"claim": "The platform understands context and makes intelligent decisions "
+               "autonomously.", "type": "vague", "priority": "medium",
+      "question": "Which decisions does it make without human approval?",
+      "evidence": "our platform understands context and makes intelligent decisions autonomously"}),
+    ("support costs by up to 80%",
+     {"claim": "Companies reduced customer support costs by up to 80%.", "type": "own",
+      "priority": "high", "question": "Is the 80% from an independently verified case study?",
+      "evidence": "reduce their customer support costs by up to 80% after implementation"}),
+    ("integration takes barely 24 hours",
+     {"claim": "Integration takes about 24 hours.", "type": "own", "priority": "medium",
+      "question": "What does the 24 hours include?",
+      "evidence": "integration takes barely 24 hours"}),
+    ("replace 50% of enterprise",
+     {"claim": "AI agents will replace 60% of enterprise software workflows.",
+      "type": "opinion", "priority": "low", "question": "",
+      "evidence": "AI agents will replace 50% of enterprise software workflows"}),
+    ("replace 50% of enterprise",
+     {"claim": "AI agents will replace 50% of enterprise software workflows within three "
+               "years.", "type": "opinion", "priority": "low", "question": "",
+      "evidence": "AI agents will replace 50% of enterprise software workflows"}),
+]
+
+
+def fixture_reply(prompt):
+    said = transcript_of(prompt)
+    picked = [claim for marker, claim in FIXTURE_CLAIMS if marker in said]
+    if not picked:
+        return None
+    return json.dumps([dict(claim, domain="test", entity="") for claim in picked])
+
+
 def reply_text(prompt):
     """Canned answer shaped by what the prompt is asking for."""
     SETTINGS["calls"] += 1
@@ -59,15 +187,18 @@ def reply_text(prompt):
         return ("They agreed to ship this week and to demo on Wednesday, provided the "
                 "partial transcripts stay under one second. (mock answer #%d)" % turn)
 
-    if "Extract ONLY claims" in prompt:
-        if any(word in prompt.lower() for word in ("mg", "dose", "tablet", "metformin")):
+    if "Extract ONLY claims" in prompt or "List the claims" in prompt:
+        fixture = fixture_reply(prompt)
+        if fixture is not None:
+            return fixture
+        said = transcript_of(prompt).lower()
+        if any(word in said for word in ("mg", "dose", "tablet", "metformin")):
             return json.dumps([{
                 "claim": "The maximum dose of metformin is 2550 mg per day.",
                 "kind": "number", "domain": "pharma", "entity": "metformin",
                 "query": "metformin maximum daily dose mg",
                 "evidence": "maximum dose 2550 mg per day"}])
-        if any(word in prompt.lower() for word in ("concrete", "cement", "scaffold",
-                                                   "height")):
+        if any(word in said for word in ("concrete", "cement", "scaffold", "height")):
             return json.dumps([{
                 "claim": "Falls from height are one of the biggest causes of workplace deaths.",
                 "kind": "regulation", "domain": "construction", "entity": "HSE",

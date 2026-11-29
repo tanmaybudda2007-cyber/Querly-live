@@ -235,7 +235,8 @@
   }
   .check.supported { border-left-color: #2f6b45; }
   .check.contradicted { border-left-color: #a33a3a; }
-  .check.unclear { border-left-color: #7a5f22; }
+  .check.unclear, .check.unverified, .check.needs_context { border-left-color: #7a5f22; }
+  .check.opinion { border-left-color: #3a4150; }
   .cclaim { font-size: 13.5px; color: var(--text); line-height: 1.42; }
   .cbadge {
     font-size: 10px; letter-spacing: .07em; text-transform: uppercase;
@@ -243,7 +244,18 @@
   }
   .supported .cbadge { color: #6ee7a8; }
   .contradicted .cbadge { color: #f87171; }
-  .unclear .cbadge { color: var(--warn); }
+  .unclear .cbadge, .unverified .cbadge, .needs_context .cbadge { color: var(--warn); }
+  .opinion .cbadge { color: #8b93a1; }
+  .cprio {
+    display: inline-block; margin-left: 7px; padding: 1px 6px; border-radius: 3px;
+    font-size: 9.5px; letter-spacing: .07em; vertical-align: 1px;
+  }
+  .cprio.critical { background: #5c1f1f; color: #ffd0d0; }
+  .cprio.high { background: #3d3320; color: #f3d48c; }
+  .cask {
+    margin: 6px 0 3px; font-size: 12.5px; color: #d7dce4; line-height: 1.45;
+  }
+  .cask b { color: #9fb8d6; font-weight: 600; }
   .no_official_source .cbadge, .error .cbadge { color: var(--dim); }
   .cwhy { font-size: 12.5px; color: #bcc3cf; line-height: 1.45; }
   .cquote {
@@ -266,6 +278,7 @@
   .line.flag-unverified .flag { background: var(--warn); box-shadow: 0 0 10px -2px var(--warn); }
   .line.flag-contradicted .flag { background: #f87171; box-shadow: 0 0 12px -2px #f87171; }
   .line.flag-contradicted { color: #f2b8b8; }
+  .line.flag-opinion .flag { background: #4a5262; }
   .chip {
     margin-top: 8px; font-size: 12.5px; padding: 6px 11px; border-radius: 999px;
     border: 1px solid #3a3020; background: #17130a; color: #f3d9a4;
@@ -563,7 +576,9 @@ const state = {
   lookupQuery: "",   // the last "worth looking up" line
   canSearch: false,  // are there folders configured to search?
   canCheck: false,   // is a search API configured?
-  lineFlags: {},     // utterance key -> {verdict, checkId}
+  finalWs: null,     // the stopped session's socket, open while its last claims are checked
+  finalTimer: 0,
+  lineFlags: {},     // utterance key -> {category, checkId}
   lineNodes: {},     // utterance key -> the <p> in the transcript
   checkSeq: 0,       // ids for the check cards
   searching: false,
@@ -889,6 +904,23 @@ const VERDICTS = {
   error: "check failed",
 };
 
+// The five categories. "Unverified" means nobody has shown evidence yet; it never
+// means the claim is false.
+const CATEGORIES = {
+  supported: "Supported \u00b7 official source",
+  contradicted: "Contradicted \u00b7 official source",
+  unverified: "Unverified",
+  needs_context: "Needs context",
+  opinion: "Opinion / prediction",
+};
+
+// Older servers sent only a verdict; derive the category from it.
+function categoryOf(item) {
+  if (item.category) return item.category;
+  if (item.verdict === "supported" || item.verdict === "contradicted") return item.verdict;
+  return "unverified";
+}
+
 function renderChecks(message) {
   if (message.error) showNotesError(message.error);
   if (typeof message.checked === "number") {
@@ -900,10 +932,13 @@ function renderChecks(message) {
   if (!items.length) return;
   els.sChecks.hidden = false;
   els.pEmpty.hidden = true;
-  items.forEach(item => {
+  // Items arrive most important first; each is inserted at the top, so walk backwards
+  // to leave the most important one on top.
+  items.slice().reverse().forEach(item => {
     const verdict = item.verdict || "unclear";
+    const category = categoryOf(item);
     const wrap = document.createElement("div");
-    wrap.className = "check " + verdict;
+    wrap.className = "check " + category + " v-" + verdict;
     wrap.id = "chk-" + (++state.checkSeq);
 
     const claim = document.createElement("div");
@@ -913,8 +948,24 @@ function renderChecks(message) {
 
     const badge = document.createElement("div");
     badge.className = "cbadge";
-    badge.textContent = VERDICTS[verdict] || verdict;
+    badge.textContent = item.label || CATEGORIES[category] || VERDICTS[verdict] || verdict;
+    if (item.priority === "critical" || item.priority === "high") {
+      const prio = document.createElement("span");
+      prio.className = "cprio " + item.priority;
+      prio.textContent = item.priority;
+      badge.appendChild(prio);
+    }
     wrap.appendChild(badge);
+
+    if (item.question) {
+      const ask = document.createElement("div");
+      ask.className = "cask";
+      const label = document.createElement("b");
+      label.textContent = "Ask: ";
+      ask.appendChild(label);
+      ask.appendChild(document.createTextNode(item.question));
+      wrap.appendChild(ask);
+    }
 
     if (item.why) {
       const why = document.createElement("div");
@@ -956,20 +1007,22 @@ function renderChecks(message) {
 
     // Flag the transcript line that actually said this, so the problem is visible
     // where you are reading, not only in the panel.
-    if (item.key) markLine(item.key, verdict, wrap.id);
+    if (item.key) markLine(item.key, category, wrap.id);
   });
   applyFlags();
 }
 
-function flagClass(verdict) {
-  if (verdict === "supported") return "flag-supported";
-  if (verdict === "contradicted") return "flag-contradicted";
+function flagClass(category) {
+  if (category === "supported") return "flag-supported";
+  if (category === "contradicted") return "flag-contradicted";
+  if (category === "opinion") return "flag-opinion";
   return "flag-unverified";
 }
 
 function markLine(key, verdict, checkId) {
   const existing = state.lineFlags[key];
-  const severity = { contradicted: 3, unverified: 2, supported: 1 };
+  const severity = { contradicted: 3, unverified: 2, needs_context: 2, supported: 1,
+                     opinion: 0 };
   const rank = v => severity[v] || 2;
   // Keep the worst verdict if a line gets flagged twice.
   if (existing && rank(existing.verdict) > rank(verdict)) return;
@@ -982,7 +1035,8 @@ function applyFlags() {
     const node = state.lineNodes[key];
     if (!node) return;
     const flag = state.lineFlags[key];
-    node.classList.remove("flag-supported", "flag-unverified", "flag-contradicted");
+    node.classList.remove("flag-supported", "flag-unverified", "flag-contradicted",
+                          "flag-opinion");
     node.classList.add(flagClass(flag.verdict));
     let dot = node.querySelector(".flag");
     if (!dot) {
@@ -1075,6 +1129,9 @@ function handle(message) {
       toast(message.message, 12000);
       setStatus("disconnected", "bad");
       if (!state.stopping) stop(true);
+      break;
+    case "final_checks_done":
+      finishFinalChecks();
       break;
     case "closed":
       if (message.session) {
@@ -1247,6 +1304,7 @@ async function stop(silent) {
   teardownAudio();
 
   const ws = state.ws;
+  let finalChecks = false;
   if (ws && ws.readyState === WebSocket.OPEN) {
     try { ws.send(JSON.stringify({ type: "stop" })); } catch (e) {}
     await new Promise((resolve) => {
@@ -1258,18 +1316,37 @@ async function stop(silent) {
         try { message = JSON.parse(event.data); } catch (e) {}
         if (previous) previous(event);
         if (message && message.type === "closed") {
+          finalChecks = !!message.final_checks;
           clearTimeout(timer);
           resolve();
         }
       };
       ws.onclose = () => { clearTimeout(timer); resolve(); };
     });
-    try { ws.close(); } catch (e) {}
+    if (finalChecks && ws.readyState === WebSocket.OPEN) {
+      // The server is checking what was said since the last cycle. Keep listening
+      // (results render as usual) until it says it is done, or 50 s at most.
+      state.finalWs = ws;
+      state.finalTimer = setTimeout(finishFinalChecks, 50000);
+      ws.onclose = () => finishFinalChecks();
+    } else {
+      try { ws.close(); } catch (e) {}
+    }
   }
   state.ws = null;
   resetButtons();
-  if (!silent) setStatus("idle", "");
+  if (finalChecks && state.finalWs) setStatus("checking the last claims\u2026", "warn");
+  else if (!silent) setStatus("idle", "");
   els.timer.textContent = "00:00";
+}
+
+function finishFinalChecks() {
+  const ws = state.finalWs;
+  if (!ws) return;
+  state.finalWs = null;
+  clearTimeout(state.finalTimer);
+  try { ws.close(); } catch (e) {}
+  if (!state.running && !state.starting) setStatus("idle", "");
 }
 
 function resetButtons() {
@@ -1352,6 +1429,7 @@ const DEMO_LINES = [
   "Canada mein study permit pe 40 hours kaam kar sakte hain, yeh humne consultancy se suna hai",
   "aur PR mil jaata hai do saal mein, IELTS 7.5 chahiye hota hai",
   "Melbourne mein tuition fees 45,000 Australian dollars hai",
+  "aur hamare 98% students ka visa approve hota hai, ek dum guaranteed, city mein sabse best hain",
 ];
 
 function runDemo() {
@@ -1373,10 +1451,20 @@ function runDemo() {
     lookup: "Canada study permit off-campus work hours 2026",
   }});
   setTimeout(() => {
-    renderChecks({ checked: 1, items: [{
+    renderChecks({ checked: 4, items: [{
+      claim: "98% of the consultancy's students get their visa approved, guaranteed.",
+      key: "0:4", kind: "own", type: "own", priority: "critical",
+      verdict: "not_searched", category: "unverified",
+      why: "The speaker's own claim about their product, company or data. No public " +
+           "source can confirm it, so ask for the evidence. That is not evidence that " +
+           "it is wrong.",
+      question: "98% of how many applicants, over which years, and can you show the refusals too?",
+      source: null, others: [],
+    }, {
       claim: "Students on a Canadian study permit can work 40 hours a week.",
       key: "0:1",
-      kind: "visa",
+      kind: "visa", type: "fact", priority: "high", category: "contradicted",
+      question: "Canada's own page says 24 hours a week. Where does 40 come from?",
       verdict: "contradicted",
       why: "Canada.ca says up to 24 hours per week off campus during the academic session.",
       quote: "you can work up to 24 hours per week off campus during the academic session",
@@ -1384,6 +1472,21 @@ function runDemo() {
                 url: "https://www.canada.ca/en/immigration-refugees-citizenship/services/study-canada/work/work-off-campus.html",
                 tier: "government", reason: "government domain (canada.ca)" },
       others: [{ url: "https://www.studyabroad-consultants.example/x", tier: "agent" }],
+    }, {
+      claim: "PR is granted within two years.",
+      key: "0:2", kind: "fact", type: "fact", priority: "high",
+      verdict: "no_official_source", category: "unverified",
+      why: "No official page found for this. Third-party links below are not evidence.",
+      question: "Which PR programme takes two years, and is that the processing time or the total?",
+      source: null,
+      others: [{ url: "https://pr-blog.example/canada", tier: "other" }],
+    }, {
+      claim: "The consultancy has the best success rate in the city.",
+      key: "0:4", kind: "vague", type: "vague", priority: "medium",
+      verdict: "not_searched", category: "needs_context",
+      why: "Too vague to check: no number, method, sample or source was given.",
+      question: "Best compared with whom, and measured how?",
+      source: null, others: [],
     }]});
   }, 800);
   setTimeout(() => {

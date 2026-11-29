@@ -491,6 +491,8 @@ async def stream(ws: WebSocket):
 
     sink = None
     link = None
+    checker = None
+    busy = {"notes": False, "checks": False}
     try:
         try:
             first = await asyncio.wait_for(ws.receive_json(), timeout=20)
@@ -652,8 +654,25 @@ async def stream(ws: WebSocket):
 
                 asyncio.create_task(final_pass())
             sink.close()
+            # Whatever was said since the last check cycle has not been checked yet.
+            # Before v11 it never was: a short conversation lost its last ~20 s of
+            # claims on stop. "closed" goes first so the page stops instantly; it keeps
+            # the socket open while final_checks is true and renders what follows.
+            final_checks = (state["open"] and checker is not None
+                            and checker.has_pending_claims())
             await to_client({"type": "closed", "session": sink.folder.name,
-                             "seconds": round(sink.audio_bytes / BYTES_PER_SECOND, 1)})
+                             "seconds": round(sink.audio_bytes / BYTES_PER_SECOND, 1),
+                             "final_checks": final_checks})
+            if final_checks:
+                for _ in range(150):              # let a cycle already running finish
+                    if not busy["checks"]:
+                        break
+                    await asyncio.sleep(0.1)
+                try:
+                    await asyncio.wait_for(run_checks(force=True), timeout=45)
+                except Exception:
+                    pass
+                await to_client({"type": "final_checks_done"})
             log(f"session {sink.folder.name} saved "
                 f"({sink.audio_bytes / BYTES_PER_SECOND:.1f} s of audio)")
         state["open"] = False

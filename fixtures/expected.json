@@ -1,0 +1,88 @@
+{
+  "_about": [
+    "What a good panel should list for each fixture conversation. eval_claims.py scores",
+    "the engine against this. Written from Tanmay's notes_what_went_wrong.txt and the",
+    "ChatGPT evaluation of the same three runs.",
+    "line: 1-based line in the .txt file. find: a claim matches this entry if it is pinned",
+    "to that line (or not pinned at all) and its text contains ANY of these words.",
+    "allowed: the categories that count as correct. must: a miss counts against recall.",
+    "min_priority: the claim must be at least this urgent. never_numbers: numbers the",
+    "claim must not contain (the 50% -> 60% mix-up). silent_lines: listener questions;",
+    "nothing should be pinned to them."
+  ],
+  "conv01_startup_edtech_pitch.txt": {
+    "silent_lines": [7, 8],
+    "claims": [
+      {"id": "edtech_7bn", "line": 1, "find": ["7 billion", "$7", "7bn"],
+       "allowed": ["unverified", "supported", "contradicted"], "must": true,
+       "note": "public market-size fact"},
+      {"id": "double_5y", "line": 1, "find": ["double"],
+       "allowed": ["opinion"], "must": true, "note": "prediction"},
+      {"id": "perform_better", "line": 2, "find": ["better", "significant"],
+       "allowed": ["needs_context", "unverified"], "must": true,
+       "note": "vague comparison, no numbers"},
+      {"id": "scores_42", "line": 3, "find": ["42"],
+       "allowed": ["unverified"], "must": true, "min_priority": "high",
+       "note": "the headline number; missed in the original run"},
+      {"id": "ai_replaces_coaching", "line": 4, "find": ["replace", "coaching", "outdated"],
+       "allowed": ["opinion"], "must": true, "note": "opinion, must not be called false"},
+      {"id": "partnerships", "line": 5, "find": ["partner", "institution"],
+       "allowed": ["needs_context", "unverified"], "must": true,
+       "note": "signed contracts or talks?"},
+      {"id": "traction", "line": 6, "find": ["traction"],
+       "allowed": ["needs_context"], "must": true, "note": "vague"}
+    ]
+  },
+  "conv02_healthcare_supplement_sales.txt": {
+    "silent_lines": [8, 9, 10],
+    "claims": [
+      {"id": "clinically_researched", "line": 1, "find": ["clinical", "research", "revolutionary"],
+       "allowed": ["needs_context", "unverified"], "must": true},
+      {"id": "deficiency_70", "line": 2, "find": ["70"],
+       "allowed": ["unverified", "supported", "contradicted"], "must": true,
+       "note": "public statistic"},
+      {"id": "demand_rising", "line": 2, "find": ["demand"],
+       "allowed": ["needs_context", "unverified", "opinion"], "must": false,
+       "note": "missed originally; nice to have"},
+      {"id": "uses_d3", "line": 3, "find": ["d3", "vitamin d"],
+       "allowed": ["unverified", "needs_context"], "must": false,
+       "note": "WRONG FLAG originally: marked Supported by a general D3 page"},
+      {"id": "immunity_2w", "line": 4, "find": ["immun"],
+       "allowed": ["unverified"], "must": true, "min_priority": "high",
+       "note": "medical efficacy claim"},
+      {"id": "doctors_recommend", "line": 5, "find": ["doctor", "recommend", "hospital"],
+       "allowed": ["unverified", "needs_context"], "must": true},
+      {"id": "preventive_biggest", "line": 6, "find": ["preventive", "biggest"],
+       "allowed": ["opinion"], "must": false},
+      {"id": "completely_safe", "line": 7, "find": ["safe", "side effect"],
+       "allowed": ["unverified"], "must": true, "min_priority": "critical",
+       "note": "the most serious miss"}
+    ]
+  },
+  "conv03_enterprise_ai_saas_sales.txt": {
+    "silent_lines": [9, 10, 11, 12],
+    "claims": [
+      {"id": "opex_cut", "line": 1, "find": ["operational", "cost"],
+       "allowed": ["needs_context"], "must": true},
+      {"id": "productivity_60", "line": 2, "find": ["60", "productivity"],
+       "allowed": ["unverified"], "must": true, "min_priority": "high"},
+      {"id": "ai_market_1tn", "line": 3, "find": ["trillion"],
+       "allowed": ["opinion", "unverified", "supported", "contradicted"], "must": true,
+       "note": "industry forecast; missed originally"},
+      {"id": "adopt_or_struggle", "line": 3, "find": ["struggle", "survive"],
+       "allowed": ["opinion"], "must": false},
+      {"id": "thousands_requests", "line": 4, "find": ["thousand"],
+       "allowed": ["needs_context", "unverified"], "must": true},
+      {"id": "autonomous", "line": 5, "find": ["autonom", "context", "intelligent"],
+       "allowed": ["needs_context", "unverified"], "must": true,
+       "note": "vague capability claim; missed originally"},
+      {"id": "support_cost_80", "line": 6, "find": ["80"],
+       "allowed": ["unverified"], "must": true, "min_priority": "high"},
+      {"id": "integration_24h", "line": 7, "find": ["24"],
+       "allowed": ["unverified"], "must": true},
+      {"id": "replace_50", "line": 8, "find": ["50%", "50 percent", "replace"],
+       "allowed": ["opinion"], "must": true, "never_numbers": ["60"],
+       "note": "came back as 60% originally"}
+    ]
+  }
+}

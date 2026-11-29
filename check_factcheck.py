@@ -58,9 +58,20 @@ def run(report, transcript):
     verdicts = []
     for number, claim in enumerate(claims, start=1):
         report.line("\n  claim %d: %s" % (number, claim["claim"]))
-        report.line("    kind: %s   entity: %s" % (claim["kind"], claim["entity"] or "-"))
+        report.line("    type: %s   priority: %s   entity: %s" % (
+            claim.get("type"), claim.get("priority"), claim["entity"] or "-"))
         if claim.get("evidence"):
             report.line("    said as: %s" % claim["evidence"])
+        if claim.get("question"):
+            report.line("    ask:     %s" % claim["question"])
+        if claim.get("type") != "fact":
+            # Same rule as the app: only public facts are searched.
+            category = research.category_of({"type": claim.get("type")})
+            report.line("    VERDICT: %s (not searched: %s)" % (
+                research.CATEGORY_LABELS[category].upper(),
+                research.WHY_NOT_SEARCHED.get(claim.get("type"), "")[:70]))
+            verdicts.append(category)
+            continue
         report.line("    query: %s" % claim["query"])
 
         started = time.time()
@@ -104,8 +115,13 @@ def run(report, transcript):
     report.check("every claim reached a verdict", len(verdicts) == len(claims),
                  "%d verdicts for %d claims" % (len(verdicts), len(claims)))
     judged = [v for v in verdicts if v in ("supported", "contradicted", "unclear")]
-    report.check("at least one claim was judged against an official source",
-                 len(judged) > 0, "all were 'no official source' or errors")
+    facts = [c for c in claims if c.get("type") == "fact"]
+    if facts:
+        report.check("at least one claim was judged against an official source",
+                     len(judged) > 0, "all were 'no official source' or errors")
+    else:
+        report.note("no public facts to search: every claim was the speaker's own, vague "
+                    "or an opinion, so no search credit was spent")
     contradicted = verdicts.count("contradicted")
     if contradicted:
         report.note("%d claim(s) contradicted an official source - those are the ones "

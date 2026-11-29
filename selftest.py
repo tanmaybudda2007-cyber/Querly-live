@@ -639,6 +639,215 @@ def research_unit_checks():
                 os.environ[k] = v
 
 
+def claim_engine_checks():
+    """v11: the five categories, the follow-up question, priority, and the guards.
+    Pure: the model and the search are replaced by stubs, so no server is needed."""
+    print("\n10b. claim engine: categories, questions, guards", flush=True)
+    import research
+
+    check("claim types are normalised",
+          [research.claim_type(t) for t in ("own", "Prediction", "vague", "fact", "???")]
+          == ["own", "opinion", "vague", "fact", "fact"])
+    check("'completely safe, no side effects' is always critical",
+          research.claim_priority("high", "The product is completely safe with "
+                                  "practically no side effects.") == "critical")
+    check("'secure' is not mistaken for 'cure'",
+          research.claim_priority("medium", "Logins are secure.") == "medium")
+    check("an opinion with no priority is low",
+          research.claim_priority("", "AI will replace coaching", "opinion") == "low")
+
+    check("a number from another sentence is caught (50% said, 60% claimed)",
+          research.numbers_said("AI agents will replace 60% of enterprise workflows.",
+                                "AI agents will replace 50% of enterprise software "
+                                "workflows in the next three years") == ["60"])
+    check("numbers that were said pass, including commas",
+          research.numbers_said("Tuition is AUD 45,000 a year.",
+                                "Melbourne mein tuition fees 45000 dollars hai") == [])
+    check("a spelled-out number counts as said",
+          research.numbers_said("Scores improved in 3 months.",
+                                "improvement within just three months") == [])
+
+    sites = research.distinct_sites([
+        {"url": "https://www.researchnester.com/a", "title": "a"},
+        {"url": "https://researchnester.com/b", "title": "b"},
+        {"url": "https://blog.example/c", "title": "c"},
+        {"url": "https://www.who.int/x", "title": "x"}], exclude="who.int")
+    check("two links from one site count as one source",
+          [research.host_of(s["url"]) for s in sites] == ["researchnester.com",
+                                                          "blog.example"], sites)
+
+    batch = [
+        {"claim": "Students on the platform did significantly better.", "type": "vague",
+         "priority": "medium", "question": "Better on what measure?",
+         "evidence": "students perform significantly better"},
+        {"claim": "Test scores improved by 42% within 3 months.", "type": "own",
+         "priority": "high", "question": "What was the sample size for the 42%?",
+         "evidence": "test scores mein 42% improvement aaya hai within just 3 months"},
+        {"claim": "AI tutors will replace coaching institutes.", "type": "prediction",
+         "priority": "low", "question": "", "evidence": "AI tutors are going to replace"},
+        {"claim": "India's edtech market is $7 billion.", "type": "fact",
+         "priority": "medium", "query": "India edtech market size", "question": "Source?",
+         "evidence": "edtech market already around $7 billion"},
+        {"claim": "Scores improved by 60% within 3 months.", "type": "own",
+         "priority": "high", "question": "",
+         "evidence": "test scores mein 42% improvement aaya hai within just 3 months"},
+        {"claim": "The product is completely safe, no side effects.", "type": "own",
+         "priority": "medium", "question": "Tested for adverse reactions?",
+         "evidence": "completely safe, practically no side effects"},
+    ]
+    said = ["edtech market already around $7 billion ka hai",
+            "students perform significantly better than classroom students",
+            "test scores mein 42% improvement aaya hai within just 3 months",
+            "AI tutors are going to replace most of them",
+            "our product is completely safe, practically no side effects"]
+    calls = {"search": 0, "prompts": []}
+    saved_chat, saved_search = research.notes.chat, research.search
+
+    def fake_chat(messages, **kwargs):
+        calls["prompts"].append(messages[-1]["content"])
+        return json.dumps(batch)
+
+    def fake_search(query, **kwargs):
+        calls["search"] += 1
+        return [{"title": "Edtech report", "url": "https://www.researchnester.com/r",
+                 "content": "India edtech market", "score": 0.9},
+                {"title": "Edtech report 2", "url": "https://researchnester.com/r2",
+                 "content": "India edtech", "score": 0.8}]
+    try:
+        research.notes.chat, research.search = fake_chat, fake_search
+        checker = research.ClaimChecker(check_every=0)
+        for number, text in enumerate(said, start=1):
+            checker.add_line(text, key="1:%d" % number)
+        check("unchecked speech is reported before stop", checker.has_pending_claims())
+        result = checker.run_cycle(force=True) or {}
+        items = result.get("items") or []
+        by = {i["claim"][:12]: i for i in items}
+        check("every surviving claim is shown, not just two",
+              len(items) == 5, [i["claim"] for i in items])
+        check("only the 'fact' claim was searched", calls["search"] == 1, calls["search"])
+        check("the highest priority claim is listed first",
+              items and items[0]["priority"] == "critical", [i["priority"] for i in items])
+        cats = {i["claim"][:12]: i["category"] for i in items}
+        check("the speaker's own number is 'unverified', never searched",
+              cats.get("Test scores ") == "unverified"
+              and by["Test scores "]["verdict"] == "not_searched", cats)
+        check("a vague claim is 'needs context'", cats.get("Students on ") == "needs_context",
+              cats)
+        check("a prediction is 'opinion / prediction'",
+              cats.get("AI tutors wi") == "opinion"
+              and by["AI tutors wi"]["label"] == "Opinion / prediction", cats)
+        check("a fact with no official source is 'unverified', not 'contradicted'",
+              cats.get("India's edte") == "unverified", cats)
+        check("each item carries its follow-up question",
+              by["Test scores "]["question"] == "What was the sample size for the 42%?")
+        check("the claim with a number nobody said is dropped",
+              any("60" in d["claim"] for d in result.get("dropped") or [])
+              and "Scores impro" not in by, result.get("dropped"))
+        check("the same aggregator twice is listed once",
+              len(by["India's edte"]["others"]) == 1, by["India's edte"]["others"])
+        check("nothing is left pending after the cycle", not checker.has_pending_claims())
+
+        checker.add_line("Plus hamare 3 naye clients hain, revenue double hua hai", key="1:9")
+        checker.run_cycle(force=True)
+        check("the next cycle sees the earlier lines as context",
+              "students perform significantly better" in calls["prompts"][-1].split(
+                  "New transcript:")[0], calls["prompts"][-1][:300])
+        check("and is told which claims were already listed",
+              "Test scores improved by 42%" in calls["prompts"][-1])
+
+        many = [{"claim": "Fact number %d is true." % n, "type": "fact",
+                 "priority": "high", "query": "q%d" % n, "evidence": "fact %d" % n}
+                for n in range(1, 5)]
+        research.notes.chat = lambda *a, **k: json.dumps(many)
+        calls["search"] = 0
+        checker = research.ClaimChecker(check_every=0, max_per_cycle=2)
+        checker.add_line("fact 1 fact 2 fact 3 fact 4 are all said here", key="2:0")
+        items = (checker.run_cycle(force=True) or {}).get("items") or []
+        check("a third fact is shown as not searched, not thrown away",
+              len(items) == 4 and calls["search"] == 2
+              and sum(i["verdict"] == "not_searched" for i in items) == 2,
+              [(i["claim"], i["verdict"]) for i in items])
+
+        checker = research.ClaimChecker(check_every=0, search_enabled=False)
+        checker.add_line("fact 1 is said", key="3:0")
+        research.notes.chat = lambda *a, **k: json.dumps(many[:1])
+        items = (checker.run_cycle(force=True) or {}).get("items") or []
+        check("with search off, a fact is listed as unverified",
+              len(items) == 1 and items[0]["category"] == "unverified", items)
+
+        research.notes.chat = lambda *a, **k: (
+            '{"verdict": "supported", "why": "same topic", '
+            '"quote": "Vitamin D3 plays a role in calcium absorption"}')
+        judged = research.ClaimChecker().judge(
+            {"claim": "The product improves immunity within 2 weeks."},
+            {"title": "D3", "url": "https://ods.od.nih.gov/x",
+             "content": "Vitamin D3 plays a role in calcium absorption and bone health."})
+        check("a same-topic page without the claim's number is not 'supported'",
+              judged["verdict"] == "unclear", judged)
+        research.notes.chat = lambda *a, **k: (
+            '{"verdict": "supported", "why": "same", "quote": "up to 24 hours per week"}')
+        judged = research.ClaimChecker().judge(
+            {"claim": "Students can work 24 hours a week."},
+            {"title": "w", "url": "https://www.canada.ca/x",
+             "content": "You can work up to 24 hours per week off campus."})
+        check("a quote with the claim's number still supports it",
+              judged["verdict"] == "supported", judged)
+    finally:
+        research.notes.chat, research.search = saved_chat, saved_search
+
+    import eval_claims
+    expected = {"silent_lines": [3], "claims": [
+        {"id": "a", "line": 1, "find": ["42"], "allowed": ["unverified"], "must": True},
+        {"id": "b", "line": 2, "find": ["safe"], "allowed": ["unverified"], "must": True,
+         "min_priority": "critical"}]}
+    scored = eval_claims.score([
+        {"claim": "Scores rose 42%", "key": "1", "category": "opinion", "priority": "high"},
+        {"claim": "Is that verified?", "key": "3", "category": "unverified"}], expected)
+    check("the scorer counts a miss, a wrong category and a false flag",
+          scored["caught"] == 1 and scored["missed"] == ["b"]
+          and scored["category_ok"] == 0 and len(scored["false_flags"]) == 1, scored)
+    check("the scorer strips speaker labels like the live transcript",
+          eval_claims.SPEAKER.sub("", "Hospital Procurement Manager: 70% kahan se?")
+          == "70% kahan se?")
+
+
+def fixture_checks():
+    """v11: the three conversations Tanmay tested, replayed through the engine with the
+    fake model. This proves the plumbing (guards, categories, stop flush, scoring); the
+    model's own quality is measured by `python eval_claims.py` with a real key."""
+    print("\n14. fixture conversations (fake model): engine plumbing", flush=True)
+    import eval_claims
+
+    expected = json.loads((HERE / "fixtures" / "expected.json").read_text(encoding="utf-8"))
+    for name in ("conv01_startup_edtech_pitch.txt", "conv02_healthcare_supplement_sales.txt",
+                 "conv03_enterprise_ai_saas_sales.txt"):
+        lines = eval_claims.read_lines(HERE / "fixtures" / name)
+        items, dropped, errors = eval_claims.replay(lines, search=True)
+        scored = eval_claims.score(items, expected[name], dropped)
+        short = name.split("_")[0]
+        check("%s: replayed without errors" % short, not errors, errors)
+        check("%s: every must-catch claim reaches the panel" % short,
+              scored["recall"] == 1.0, scored["missed"])
+        check("%s: every caught claim is in an acceptable category" % short,
+              scored["category_ok"] == scored["matched"], scored["problems"])
+        check("%s: nothing is pinned to a listener's question" % short,
+              not scored["false_flags"], [i["claim"] for i in scored["false_flags"]])
+        if short == "conv02":
+            safe = next((i for i in items if "safe" in i["claim"].lower()), {})
+            check("conv02: 'completely safe, no side effects' is critical",
+                  safe.get("priority") == "critical", safe)
+            d3 = next((i for i in items if "d3" in i["claim"].lower()), {})
+            check("conv02: the product's Vitamin D3 claim is not 'supported'",
+                  d3.get("category") != "supported" and d3.get("verdict") == "not_searched",
+                  d3)
+        if short == "conv03":
+            check("conv03: '60%' for the 50% claim is dropped by the number guard",
+                  any("60%" in d["claim"] and "50%" in (d.get("evidence") or "")
+                      for d in dropped), dropped)
+            check("conv03: the 50% claim itself still reaches the panel",
+                  any("50%" in i["claim"] for i in items), [i["claim"] for i in items])
+
+
 async def scenario_checks(port):
     print("\n11. fact check: are claims checked against official sources?", flush=True)
     pcm = pcm_seconds(15.0)
@@ -706,6 +915,36 @@ async def scenario_checks(port):
         await browser.send({"type": "stop"})
         await browser.collect(6, until="closed")
 
+
+
+async def scenario_final_checks(port):
+    print("\n11b. stop: what was said since the last check is still checked", flush=True)
+    pcm = pcm_seconds(15.0)
+    async with Browser(port) as browser:
+        # check_every 600: no cycle runs during the session, so everything is pending
+        await browser.send({"type": "start", "language_code": "hi-IN", "mode": "translit",
+                            "stream_type": "fast", "llm": {"enabled": True,
+                                                           "update_every": 600},
+                            "web": {"enabled": True, "check_every": 600}})
+        await browser.collect(3, until="started")
+        await stream(browser, pcm)
+        await browser.collect(2)
+        check("no check ran during the session", not browser.of("checks"),
+              browser.of("checks"))
+        await browser.send({"type": "stop"})
+        await browser.collect(8, until="closed")
+        closed = browser.of("closed")
+        check("'closed' says final checks are coming",
+              bool(closed) and closed[0].get("final_checks") is True,
+              closed[0] if closed else None)
+        await browser.collect(10, until="final_checks_done")
+        after = browser.messages[browser.messages.index(closed[0]) + 1:] if closed else []
+        items = [i for m in after if m.get("type") == "checks" for i in m.get("items") or []]
+        check("the pending claims were checked after stop", len(items) >= 1,
+              [m.get("type") for m in after])
+        check("the final pass reports that it is done",
+              any(m.get("type") == "final_checks_done" for m in after),
+              [m.get("type") for m in after])
 
 
 def probe_checks():
@@ -878,9 +1117,11 @@ async def run(port, mock_port):
     notes_unit_checks()
     retrieval_unit_checks()
     research_unit_checks()
+    claim_engine_checks()
     probe_checks()
     # blocking HTTP against the in-process fakes: keep the loop free
     await asyncio.to_thread(industry_checks)
+    await asyncio.to_thread(fixture_checks)
 
     scenarios = [
         ("happy", scenario_happy, {"drop_after": 0.0, "fail": 0}),
@@ -891,6 +1132,7 @@ async def run(port, mock_port):
         ("notes down", scenario_notes_down, {"drop_after": 0.0, "fail": 0}),
         ("lookup", scenario_lookup, {"drop_after": 0.0, "fail": 0}),
         ("checks", scenario_checks, {"drop_after": 0.0, "fail": 0}),
+        ("final checks", scenario_final_checks, {"drop_after": 0.0, "fail": 0}),
     ]
     for name, function, options in scenarios:
         args = argparse.Namespace(host="127.0.0.1", port=mock_port,
