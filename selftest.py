@@ -42,6 +42,7 @@ def check(name, ok, detail=""):
     if detail and not ok:
         line += "\n         -> " + str(detail)
     print(line, flush=True)
+    return bool(ok)
 
 
 def free_port():
@@ -519,6 +520,16 @@ def research_unit_checks():
         ("https://collegedunia.example/university/tuition", "", "", "agent"),
         ("https://tum.de/en/studies/application/", "", "", "other"),
         ("https://random-blog.example/pr-canada", "", "", "other"),
+        ("https://www.who.int/news-room/fact-sheets/detail/x", "", "", "official"),
+        ("https://www.iso.org/standard/1234.html", "", "", "official"),
+        ("https://www.hse.gov.uk/work-at-height/index.htm", "", "", "government"),
+        ("https://www.ice.org.uk/knowledge-and-resources/x", "", "", "official"),
+        ("https://www.nice.org.uk/guidance/ng28", "", "", "official"),
+        ("https://www.fda.gov/drugs/label/metformin", "", "", "government"),
+        ("https://www.astm.org/standards/x", "", "", "official"),
+        ("https://www.ieee.org/standards/x", "", "", "official"),
+        ("https://quickbuild-contractors.example/no-scaffolding", "", "", "other"),
+        ("https://www.ielts.org/for-test-takers/x", "", "", "official"),
     ]
     bad = []
     for url, title, content, expected in cases:
@@ -576,6 +587,22 @@ def research_unit_checks():
     check("empty evidence locates nothing", research.locate("", lines) is None)
     check("evidence from another language still matches its own line",
           research.locate("Melbourne mein tuition fees 45,000 dollars hai", lines) == "1:1")
+
+    devanagari = [{"text": "मेटफॉर्मिन की अधिकतम खुराक 2550 mg प्रतिदिन है", "key": "2:0"},
+                  {"text": "साइट पर सुरक्षा जरूरी है", "key": "2:1"}]
+    check("Devanagari evidence locates its line",
+          research.locate("मेटफॉर्मिन की अधिकतम खुराक 2550 mg", devanagari) == "2:0")
+    check("Devanagari claims are not normalised to nothing",
+          len(research.normalize_claim("मेटफॉर्मिन की खुराक 2550 mg")) > 5,
+          research.normalize_claim("मेटफॉर्मिन की खुराक 2550 mg"))
+
+    for phrase, expected in [("kitna kharcha aata hai", True),
+                             ("site pe safety ka standard kya hai", True),
+                             ("फीस कितनी है", True),
+                             ("हम कल मिलेंगे", False),
+                             ("nice to meet you", False)]:
+        check("the gate %s '%s'" % ("opens on" if expected else "stays shut for", phrase),
+              bool(research.CHECKABLE.search(phrase)) is expected, phrase)
 
     saved = {k: os.environ.get(k) for k in ("TAVILY_API_KEY", "TAVILY_BASE_URL")}
     try:
@@ -683,6 +710,40 @@ def probe_checks():
                   result.returncode == 0 and "ALL" in output, output[-500:])
         except Exception as exc:
             check("%s runs and passes" % name, False, repr(exc))
+
+
+
+
+def industry_checks():
+    """The same pipeline on conversations that are not about education."""
+    print("\n13. other industries: pharma and construction", flush=True)
+    import research
+
+    checker = research.ClaimChecker()
+    cases = [
+        ("pharma", "doctor ne bola metformin ka maximum dose 2550 mg per day hai",
+         "metformin"),
+        ("construction", "site pe falls from height sabse bada risk hai",
+         "height"),
+    ]
+    for label, text, _ in cases:
+        claims = checker.extract(text)
+        if not check("%s: a claim was extracted" % label, len(claims) == 1, claims):
+            continue
+        claim = claims[0]
+        claim["key"] = research.locate(claim["evidence"], [{"text": text, "key": "1:0"}])
+        check("%s: the claim is tagged with its industry" % label,
+              bool(claim.get("domain")), claim.get("domain"))
+        check("%s: the claim is traced to the line that said it" % label,
+              claim.get("key") == "1:0", claim.get("key"))
+        item = checker.check(claim)
+        check("%s: a real verdict was reached, not 'unclear'" % label,
+              item["verdict"] in ("supported", "contradicted"), item["verdict"])
+        check("%s: judged against an official source" % label,
+              bool(item.get("source")) and research.is_official(item["source"]["tier"]),
+              item.get("source"))
+        check("%s: the verdict quotes the page" % label, bool(item.get("quote")),
+              item.get("quote"))
 
 
 def unit_checks():
@@ -800,6 +861,8 @@ async def run(port, mock_port):
     retrieval_unit_checks()
     research_unit_checks()
     probe_checks()
+    # blocking HTTP against the in-process fakes: keep the loop free
+    await asyncio.to_thread(industry_checks)
 
     scenarios = [
         ("happy", scenario_happy, {"drop_after": 0.0, "fail": 0}),

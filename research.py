@@ -82,6 +82,26 @@ def host_of(url):
     return host[4:] if host.startswith("www.") else host
 
 
+# Regulators and standards bodies that are authoritative for an industry but do not
+# live on a .gov domain. Without these, a pharma or construction claim finds the real
+# authority (who.int, iso.org, ice.org.uk) and the classifier calls it third-party,
+# so the claim is reported as "no official source" and never flagged.
+OFFICIAL_BODIES = {
+    # health and medicines
+    "who.int", "iarc.who.int", "ema.europa.eu", "ich.org", "usp.org", "nice.org.uk",
+    "mhra.gov.uk", "cdsco.gov.in", "fda.gov", "nih.gov", "cdc.gov", "icmr.gov.in",
+    # standards, engineering, safety
+    "iso.org", "iec.ch", "ieee.org", "ietf.org", "w3.org", "astm.org", "nfpa.org",
+    "asme.org", "ashrae.org", "aci-int.org", "fidic.org", "ice.org.uk", "nist.gov",
+    "bis.gov.in", "osha.gov", "hse.gov.uk", "ilo.org",
+    # education and testing
+    "ucas.com", "collegeboard.org", "ets.org", "britishcouncil.org", "ielts.org",
+    "cambridgeenglish.org",
+    # finance and tax
+    "rbi.org.in", "sebi.gov.in", "irdai.gov.in", "incometax.gov.in",
+}
+
+
 def authority(url, title="", content="", entity=""):
     """Decide how much this source can be trusted, mechanically.
 
@@ -92,6 +112,9 @@ def authority(url, title="", content="", entity=""):
         return {"tier": "other", "reason": "unparseable URL"}
     if host in GOV_HOSTS or host.endswith(GOV_SUFFIXES):
         return {"tier": "government", "reason": "government domain (%s)" % host}
+    if host in OFFICIAL_BODIES or host.endswith(".int"):
+        return {"tier": "official",
+                "reason": "regulator or standards body (%s)" % host}
     if host.endswith(UNI_SUFFIXES):
         return {"tier": "official", "reason": "university domain (%s)" % host}
     if any(hint in host for hint in AGENT_HINTS):
@@ -127,7 +150,7 @@ class SearchError(RuntimeError):
 _depth_fallback = {"used": None}
 
 
-def search(query, max_results=5, include_domains=None, timeout=25):
+def search(query, max_results=5, include_domains=None, timeout=25, restrict=False):
     """One Tavily search. Returns a list of {title, url, content, score}."""
     key = tavily_key()
     if not key:
@@ -142,7 +165,9 @@ def search(query, max_results=5, include_domains=None, timeout=25):
     }
     if include_domains:
         body["include_domains"] = list(include_domains)[:20]
-        body["include_domains_mode"] = "prefer"
+        # "prefer" keeps the wider web in play; "restrict" is for hunting a specific
+        # page on one official site when the first excerpt was too thin to judge.
+        body["include_domains_mode"] = "restrict" if restrict else "prefer"
 
     try:
         response = requests.post(
@@ -197,34 +222,65 @@ def describe_search_error(status, text):
 
 
 # --------------------------------------------------------------------- claims
+# Industry-neutral triggers. The earlier list was education-only, so a pharma or
+# construction sentence with no digits in it never reached the model at all.
 CHECKABLE = re.compile(
-    r"\d|ielts|toefl|pte|duolingo|gpa|cgpa|fee|tuition|cost|deadline|intake|visa|permit|"
-    r"work|hour|scholarship|requirement|band|backlog|sop|lor|deposit|fund|proof|eligible|"
-    r"eligibility|pr\b|residency|score|percentage|years?|months?",
+    r"\d|"
+    # education
+    r"ielts|toefl|pte|duolingo|gpa|cgpa|fee|tuition|intake|visa|permit|scholarship|"
+    r"backlog|sop|lor|eligibility|eligible|residency|score|band|university|college|"
+    # money, dates, quantities in general
+    r"cost|price|rate|charge|budget|quote|deadline|last date|valid|expiry|expire|"
+    r"duration|warranty|guarantee|percent|rupee|dollar|lakh|crore|month|year|week|"
+    # pharma and health
+    r"dose|dosage|mg\b|ml\b|tablet|capsule|side effect|contraindicat|prescription|"
+    r"fda|ema|cdsco|approval|clinical|trial|batch|shelf life|storage|"
+    # construction, engineering, safety
+    r"sq\.?\s?ft|square feet|sqm|grade|concrete|cement|steel|load|capacity|span|"
+    r"safety|hazard|standard|code|is code|bis|astm|iso|cement|asbestos|permit to work|"
+    # general compliance
+    r"law|legal|regulation|licen[cs]e|tax|gst|insurance|contract|clause|penalty|"
+    # Hinglish, as it comes out in translit mode
+    r"kitna|kitne|kharcha|paisa|paise|rupaye|zaroori|jaruri|chahiye|milega|hoga|"
+    r"mahina|mahine|saal|din|ghanta|hafte|sasta|mehnga|zyada|kam\b|"
+    # Devanagari, for native-script mode
+    r"फीस|खर्च|पैसा|पैसे|कितना|कितने|ज़रूरी|जरूरी|चाहिए|मिलेगा|होगा|महीना|महीने|"
+    r"साल|दिन|घंटा|हफ्ते|प्रतिशत|लाख|करोड़|कीमत|दाम|तारीख|समय|मान्य|अनुमति|"
+    r"सुरक्षा|मानक|कानून|नियम",
     re.IGNORECASE)
 
 CLAIM_PROMPT = """You are fact-checking a live conversation, from an automatic transcript \
-in {language}. The speakers may be a student and an education consultancy; consultancies \
-are often wrong about rules, fees and deadlines.
+in {language}. The conversation could be about anything: a student and an education \
+agent, a pharma salesperson, a construction contractor, a software team. Treat every \
+industry the same way. The people talking may be wrong, or may be repeating something \
+a salesperson told them.
 
 New transcript:
 {transcript}
 
-Extract ONLY claims that can be checked against an official source: tuition or other fees, \
-deadlines, intakes, test scores (IELTS/TOEFL/PTE/GRE/GPA), visa or work-hour rules, \
-eligibility, funds required, scholarship terms.
-Ignore opinions, plans, small talk, and anything about a specific person's situation.
+Extract ONLY claims that a reliable outside source could settle, in any industry. A \
+checkable claim is a specific fact: a price or fee, a deadline or date, a number or \
+measurement, a requirement or eligibility rule, a regulation or approval, a specification \
+or standard, a dosage or limit, a warranty or contract term, a legal obligation.
+Ignore opinions, plans, guesses, small talk, and anything about one specific person.
+Do NOT force the conversation into education topics: if it is about medicine, building \
+sites or software, extract those claims.
 
 Reply with ONLY a JSON array, at most 3 items, like:
 [{{"claim": "the claim in one sentence, in English", \
-"kind": "fee|deadline|requirement|visa|eligibility|other", \
-"entity": "the university, country or programme it is about", \
-"query": "a short web search that would find the official page for this", "evidence": "the exact words from the transcript above that state this claim, copied verbatim, 5-20 words"}}]
-Copy the evidence character for character from the transcript, in the language it was said. Reply with [] if there is nothing checkable."""
+"kind": "price|deadline|number|requirement|regulation|specification|legal|other", \
+"domain": "the industry or field, e.g. education, pharma, construction, software", \
+"entity": "the organisation, product, standard or place it is about", \
+"query": "a short web search that would find the authoritative page for this", \
+"evidence": "the exact words from the transcript above that state this claim, copied \
+verbatim, 5-20 words"}}]
+Copy the evidence character for character from the transcript, in the language it was said. \
+Reply with [] if there is nothing checkable."""
 
 JUDGE_PROMPT = """Check one claim against an official source.
 
 Claim: {claim}
+Industry context: {domain_context}
 
 Official source: {title} ({domain})
 Text from that page:
@@ -252,7 +308,10 @@ def parse_json(text, expect):
 
 
 def _tokens(text):
-    return re.sub(r"[^a-z0-9 ]+", " ", (text or "").lower()).split()
+    # Unicode word characters, so Devanagari and Hinglish evidence is not stripped to
+    # nothing. The old ASCII-only version made every native-script claim unlocatable,
+    # which is why claims went unflagged in mixed conversations.
+    return re.findall(r"\w+", (text or "").lower())
 
 
 def _longest_run(needle, haystack):
@@ -292,7 +351,7 @@ def locate(evidence, lines, threshold=0.5):
 
 
 def normalize_claim(text):
-    return re.sub(r"[^a-z0-9 ]", "", (text or "").lower()).strip()
+    return re.sub(r"[^\w ]", "", (text or "").lower()).strip()
 
 
 class ClaimChecker:
@@ -353,6 +412,7 @@ class ClaimChecker:
                 "kind": str(claim.get("kind") or "other")[:20],
                 "entity": str(claim.get("entity") or "")[:120],
                 "query": (str(claim.get("query") or "") or text)[:200],
+                "domain": str(claim.get("domain") or "")[:60],
                 "evidence": str(claim.get("evidence") or "")[:300],
             })
         return out[:3]
@@ -390,6 +450,18 @@ class ClaimChecker:
                     "quote": "", "source": None, "others": others}
 
         judged = self.judge(claim, best)
+
+        # A short excerpt often means "could not confirm" for the wrong reason: the
+        # search returned a nav page, not the page that answers the claim. Ask again,
+        # restricted to that one official site, and keep the better answer.
+        if judged["verdict"] == "unclear" and len(best.get("content") or "") < 800 \
+                and self.searches < self.max_per_session:
+            deeper = self.deepen(claim, best)
+            if deeper is not None:
+                again = self.judge(claim, deeper)
+                if again["verdict"] != "unclear":
+                    judged = again
+                    best = deeper
         return {
             "claim": claim["claim"],
             "kind": claim["kind"],
@@ -403,9 +475,31 @@ class ClaimChecker:
             "others": others,
         }
 
+    def deepen(self, claim, source):
+        """Re-search one official site for a fuller excerpt. Costs one more search."""
+        host = host_of(source["url"])
+        if not host:
+            return None
+        try:
+            results = search(claim.get("query") or claim["claim"], max_results=3,
+                             include_domains=[host], restrict=True)
+        except SearchError:
+            return None
+        self.searches += 1
+        best = None
+        for result in results:
+            tier = authority(result["url"], result["title"], result["content"])
+            if not is_official(tier["tier"]):
+                continue
+            if best is None or len(result.get("content") or "") > \
+                    len(best.get("content") or ""):
+                best = dict(result, tier=tier["tier"], reason=tier["reason"])
+        return best
+
     def judge(self, claim, source):
         prompt = notes._fill(JUDGE_PROMPT, {
             "claim": claim["claim"],
+            "domain_context": claim.get("domain") or "not stated",
             "title": source["title"] or source["url"],
             "domain": host_of(source["url"]),
             "content": (source["content"] or "")[:2500],

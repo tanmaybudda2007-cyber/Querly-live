@@ -278,6 +278,15 @@ python check_web.py
 That prints the real latency, the results, and how each source was classified. If it says
 the key was rejected, re-paste it and restart.
 
+**Any industry, any language.** The claim extractor used to be written for education
+conversations — it was literally told to look for tuition, IELTS scores and visa rules. In
+a pharma or construction conversation that meant it either found nothing (so nothing was
+flagged) or bent what was said into an education-shaped claim (so the wrong thing got
+flagged). It now extracts claims in any industry, tags each one with its field, and passes
+that context to the judge. The trigger words and the line matcher are Unicode, so Hinglish
+and Devanagari both work: previously a Devanagari claim normalised to nothing, which
+silently stopped it from ever being flagged.
+
 **How "official" is decided.** Mechanically, never by asking the model: a government domain
 (`.gov`, `.gov.uk`, `.gc.ca`, `canada.ca`, …), a university domain (`.edu`, `.ac.uk`,
 `.edu.au`, …), or a site that describes itself as the official one. That last rule exists
@@ -290,6 +299,18 @@ it holds. Click the dot and the panel jumps to that check. A line is only flagge
 claim can be traced back to it — the model is asked to copy the words that stated the claim,
 and if those words do not appear in any line, nothing is flagged rather than guessing at the
 wrong one.
+
+Beyond governments and universities, there is a named list of regulators and standards
+bodies — WHO, EMA, ICH, USP, FDA, CDSCO, NICE, MHRA for health; ISO, IEC, IEEE, ASTM, NFPA,
+ASME, ASHRAE, FIDIC, ICE, HSE, OSHA for engineering and safety; UCAS, College Board, ETS,
+British Council for education. Without them a pharma claim would find who.int, be filed as
+"third-party", and never be flagged. Add your own to `OFFICIAL_BODIES` in `research.py`;
+it is a plain set of domains, and the reason shown in the panel names it.
+
+**When the excerpt is thin.** A search often returns a navigation page rather than the page
+that answers the claim, which reads as "could not confirm" when the answer does exist. In
+that case the checker searches that one official site again before giving up, and keeps the
+better answer.
 
 **Why you can trust a verdict.** A verdict must carry a quote, and that quote has to appear
 in the text we actually retrieved. If the model answers from memory instead of the page, the

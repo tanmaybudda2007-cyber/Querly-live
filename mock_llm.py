@@ -60,6 +60,19 @@ def reply_text(prompt):
                 "partial transcripts stay under one second. (mock answer #%d)" % turn)
 
     if "Extract ONLY claims" in prompt:
+        if any(word in prompt.lower() for word in ("mg", "dose", "tablet", "metformin")):
+            return json.dumps([{
+                "claim": "The maximum dose of metformin is 2550 mg per day.",
+                "kind": "number", "domain": "pharma", "entity": "metformin",
+                "query": "metformin maximum daily dose mg",
+                "evidence": "maximum dose 2550 mg per day"}])
+        if any(word in prompt.lower() for word in ("concrete", "cement", "scaffold",
+                                                   "height")):
+            return json.dumps([{
+                "claim": "Falls from height are one of the biggest causes of workplace deaths.",
+                "kind": "regulation", "domain": "construction", "entity": "HSE",
+                "query": "falls from height workplace deaths HSE",
+                "evidence": "falls from height sabse bada risk hai site pe"}])
         return json.dumps([
             {"claim": "Students on a Canadian study permit can work 40 hours a week.",
              "kind": "visa", "entity": "Canada",
@@ -72,6 +85,18 @@ def reply_text(prompt):
         ])
 
     if "Check one claim" in prompt:
+        if "metformin" in prompt.lower():
+            return json.dumps({
+                "verdict": "supported",
+                "why": "The FDA label states the same maximum.",
+                "quote": "Maximum 2550 mg per day",
+            })
+        if "falls from height" in prompt.lower():
+            return json.dumps({
+                "verdict": "supported",
+                "why": "HSE says the same thing.",
+                "quote": "Falls from height remain one of the biggest causes of workplace deaths",
+            })
         if "40 hours" in prompt:
             return json.dumps({
                 "verdict": "contradicted",

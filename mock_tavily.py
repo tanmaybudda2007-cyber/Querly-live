@@ -73,14 +73,67 @@ BLOG = {
 }
 
 
+# Other industries, so the classifier can be exercised outside education.
+PHARMA_FDA = {
+    "title": "Metformin prescribing information - FDA",
+    "url": "https://www.fda.gov/drugs/label/metformin-prescribing-information",
+    "content": ("The usual starting dose is 500 mg twice daily with meals, increased "
+                "gradually. Maximum 2550 mg per day. Contraindicated in severe renal "
+                "impairment."),
+    "score": 0.77,
+}
+PHARMA_WHO = {
+    "title": "Metformin - WHO Model List of Essential Medicines",
+    "url": "https://www.who.int/groups/expert-committee/essential-medicines/metformin",
+    "content": ("Metformin is included in the WHO Model List of Essential Medicines. "
+                "Dosing follows national guidance."),
+    "score": 0.71,
+}
+PHARMA_BLOG = {
+    "title": "10 things doctors never tell you about metformin",
+    "url": "https://healthblog.example/metformin-secrets",
+    "content": "Metformin can be taken at any dose you like, with no upper limit.",
+    "score": 0.84,
+}
+BUILD_HSE = {
+    "title": "Work at height - HSE",
+    "url": "https://www.hse.gov.uk/work-at-height/index.htm",
+    "content": ("Falls from height remain one of the biggest causes of workplace deaths. "
+                "Work at height must be planned, supervised and carried out by competent "
+                "people, and avoided where possible."),
+    "score": 0.73,
+}
+BUILD_ISO = {
+    "title": "Concrete specification - ISO",
+    "url": "https://www.iso.org/standard/concrete-specification",
+    "content": ("This document specifies requirements for concrete used in structures, "
+                "including strength classes and curing."),
+    "score": 0.68,
+}
+BUILD_CONTRACTOR = {
+    "title": "Why you do not need scaffolding for a two storey house",
+    "url": "https://quickbuild-contractors.example/no-scaffolding",
+    "content": "You can work at any height without a permit, it is only advice.",
+    "score": 0.9,
+}
+
+
 def pick(query):
     q = (query or "").lower()
-    if any(word in q for word in ("work", "hours", "permit", "visa", "pr", "residency")):
-        return [AGENT, GOV, BLOG, AGGREGATOR]
+    # Most specific first: "workplace" must not fall into the student-work branch.
+    if any(word in q for word in ("dose", "dosage", "mg", "tablet", "drug", "metformin",
+                                  "medicine", "pharma")):
+        return [PHARMA_BLOG, PHARMA_WHO, PHARMA_FDA]
+    if any(word in q for word in ("concrete", "cement", "height", "scaffold", "steel",
+                                  "construction", "site", "workplace")):
+        return [BUILD_CONTRACTOR, BUILD_ISO, BUILD_HSE]
+    if any(word in q for word in ("ielts", "toefl", "english", "sat", "act")):
+        return [AGENT, UNI_ADMISSIONS, BLOG]
     if any(word in q for word in ("fee", "tuition", "cost")):
         return [AGGREGATOR, UNI, BLOG]
-    if any(word in q for word in ("ielts", "toefl", "english", "sat", "act", "score")):
-        return [AGENT, UNI_ADMISSIONS, BLOG]
+    if any(word in q for word in ("study permit", "student", "hours", "visa", "permit",
+                                  "pr", "residency")):
+        return [AGENT, GOV, BLOG, AGGREGATOR]
     return [BLOG, AGGREGATOR]
 
 
@@ -95,10 +148,14 @@ async def search(request: Request):
         body = {}
     query = str(body.get("query") or "")
     include = body.get("include_domains") or []
+    mode = body.get("include_domains_mode") or "restrict"
     results = pick(query)
     if include:
-        # honour a domain filter the way the real API would, in "prefer" mode
-        results = sorted(results, key=lambda r: not any(d in r["url"] for d in include))
+        if mode == "restrict":
+            # a hard filter, the way the real API behaves in restrict mode
+            results = [r for r in results if any(d in r["url"] for d in include)]
+        else:
+            results = sorted(results, key=lambda r: not any(d in r["url"] for d in include))
     return JSONResponse({
         "query": query,
         "response_time": 0.21,
