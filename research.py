@@ -307,11 +307,19 @@ def parse_json(text, expect):
         return None
 
 
+# A word is word characters plus combining marks. Python's \w alone does NOT include
+# Indic vowel signs, anusvara, virama or nukta (they are category Mn/Mc), so with \w+
+# "कनाडा" split into ["कन", "ड"] and "काम" (work) and "कम" (less) normalised to the
+# same thing. Ranges: Latin combining accents, then the Indic blocks Devanagari ..
+# Sinhala minus the danda/double danda (U+0964/5, sentence punctuation), plus ZWJ/ZWNJ.
+_WORD = re.compile(r"[\w\u0300-\u036f\u0900-\u0963\u0966-\u0dff\u200c\u200d]+")
+
+
 def _tokens(text):
-    # Unicode word characters, so Devanagari and Hinglish evidence is not stripped to
-    # nothing. The old ASCII-only version made every native-script claim unlocatable,
-    # which is why claims went unflagged in mixed conversations.
-    return re.findall(r"\w+", (text or "").lower())
+    # Unicode words, so Devanagari and Hinglish evidence is not stripped to nothing or
+    # broken into consonant fragments. The old ASCII-only version made every
+    # native-script claim unlocatable; the \w-only version fragmented it.
+    return _WORD.findall((text or "").lower())
 
 
 def _longest_run(needle, haystack):
@@ -351,7 +359,9 @@ def locate(evidence, lines, threshold=0.5):
 
 
 def normalize_claim(text):
-    return re.sub(r"[^\w ]", "", (text or "").lower()).strip()
+    # Same word definition as _tokens, so dedup never merges two different Hindi words
+    # that differ only in a vowel sign.
+    return " ".join(_tokens(text))
 
 
 class ClaimChecker:

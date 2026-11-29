@@ -596,6 +596,24 @@ def research_unit_checks():
           len(research.normalize_claim("मेटफॉर्मिन की खुराक 2550 mg")) > 5,
           research.normalize_claim("मेटफॉर्मिन की खुराक 2550 mg"))
 
+    # Python's \w excludes Indic vowel signs, so \w+ broke words into consonant
+    # fragments: both lines below then tokenised alike and a claim could pin to, or be
+    # deduplicated against, a line that says something else.
+    check("Devanagari words are kept whole, vowel signs included",
+          research._tokens("कनाडा में काम, हज़ार") == ["कनाडा", "में", "काम", "हज़ार"],
+          research._tokens("कनाडा में काम, हज़ार"))
+    check("the danda separates words like a full stop",
+          research._tokens("फीस है। वीज़ा") == ["फीस", "है", "वीज़ा"],
+          research._tokens("फीस है। वीज़ा"))
+    check("'काम' (work) and 'कम' (less) are different claims to dedup",
+          research.normalize_claim("20 घंटे काम") != research.normalize_claim("20 घंटे कम"))
+    check("dedup still ignores case and punctuation",
+          research.normalize_claim("Fee is 20 lakh.") == research.normalize_claim("fee is 20 LAKH"))
+    check("Devanagari evidence picks the line it came from, not a look-alike",
+          research.locate("हफ्ते में 20 घंटे काम",
+                          [{"text": "कम से कम 20 घंटे पढ़ाई", "key": "3:0"},
+                           {"text": "हाँ, हफ्ते में 20 घंटे काम कर सकते हैं", "key": "3:1"}]) == "3:1")
+
     for phrase, expected in [("kitna kharcha aata hai", True),
                              ("site pe safety ka standard kya hai", True),
                              ("फीस कितनी है", True),
