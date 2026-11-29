@@ -3,3 +3,8 @@ __pycache__/
 .env
 *.pyc
 samples/
+.querly_version
+.querly_requirements
+*.querly-new
+.venv/
+venv/

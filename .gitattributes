@@ -1,0 +1,7 @@
+# Keep Windows scripts in Windows line endings and shell scripts in Unix ones, in
+# the repo, in clones and in the zips GitHub serves to the updater.
+*.bat     text eol=crlf
+*.ps1     text eol=crlf
+*.command text eol=lf
+*.sh      text eol=lf
+*.py      text eol=lf

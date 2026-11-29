@@ -51,7 +51,7 @@ Verified in the sandbox:
 **Not run here (please run on Windows):**
 - The full `selftest.py`. The sandbox has no FastAPI or websockets and no network to install
   them, so the socket scenarios, including the new stop-flush one, have not been run.
-  Expected: `ALL 183 CHECKS PASSED`.
+  Expected: `ALL 195 CHECKS PASSED`.
 - `python eval_claims.py` against the **real** Sarvam model. That is the number that matters;
   the fake model only proves the plumbing.
 
@@ -70,6 +70,18 @@ echoing "60% productivity increase sounds impressive". Two mechanical guards wer
 Replaying that run's own model answers through v11.1 gives recall 20/20, precision 100%
 (the three listener lines dropped, no real claim lost). Six self-test checks were added;
 four of them fail on v11.
+
+## v11.2: install once, update automatically
+
+- `install.ps1`: one PowerShell line installs Querly and puts a **Querly Live** icon on the
+  desktop.
+- `Querly.bat` / `Querly.command` → `launcher.py`: every start checks GitHub, applies only the
+  changed files (never `.env` or `sessions/`), installs new libraries when needed, and opens
+  the app. If GitHub can't be reached, the current version starts.
+- 12 self-test checks run the updater against a fake GitHub (keys untouched, recordings
+  untouched, unchanged files not rewritten, zip paths outside the folder ignored, offline
+  start). `install.ps1` and `Querly.bat` could not be run in the sandbox, which has no
+  Windows; they need one real install to confirm.
 
 ## Not changed
 

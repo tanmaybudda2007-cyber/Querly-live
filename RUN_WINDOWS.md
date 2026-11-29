@@ -5,6 +5,25 @@ Hindi, English and Hinglish (mixed), auto-detected.
 
 You need one thing before this works: a Sarvam API key. Everything else is done.
 
+## The easy way: install once, then double-click
+
+Open PowerShell and paste this one line (it is also on the GitHub page):
+
+```powershell
+irm https://raw.githubusercontent.com/tanmaybudda2007-cyber/Querly-live/main/install.ps1 | iex
+```
+
+It downloads Querly to `C:\Users\<you>\querly-live`, puts a **Querly Live** icon on your
+desktop, and starts it. The first start opens `.env` for your key (step 4 below explains it).
+
+From then on, **double-click Querly Live**. Every start, it checks GitHub for a newer
+version, copies in only the files that changed, installs new libraries if
+`requirements.txt` changed, and opens the app. Your `.env` and `sessions\` are never
+touched. With no internet it simply starts the version you have. To start without checking:
+`python launcher.py --no-update`.
+
+The manual steps below still work and explain what the installer does.
+
 ---
 
 ## 1. Get the API key (2 minutes)
@@ -113,7 +132,7 @@ python app.py
 python selftest.py
 ```
 
-You should see `ALL 183 CHECKS PASSED`. This runs the whole pipeline against the fake
+You should see `ALL 195 CHECKS PASSED`. This runs the whole pipeline against the fake
 socket — it never contacts Sarvam, so it uses no credits and doesn't need a key yet.
 If this passes, your install is good and any remaining problem is the key or the mic.
 
@@ -483,7 +502,7 @@ partial and final events, `vad.speech_start` / `vad.speech_end` timing, all four
 modes, Hindi-pinned vs auto-detect, `fast` vs `balanced`, and the stop path. Transcription
 accuracy was correct on every run.
 
-Tested here, automatically (`selftest.py`, 183 checks): the browser protocol, ordering, the
+Tested here, automatically (`selftest.py`, 195 checks): the browser protocol, ordering, the
 50 ms audio frames, every byte of audio reaching `audio.wav`, reconnect after a dropped
 socket, a refused session producing a readable error, parameter validation, and the stop
 path (the last utterance's final is delivered before the page is closed). The audio

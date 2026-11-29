@@ -828,6 +828,108 @@ def claim_engine_checks():
           == "70% kahan se?")
 
 
+def launcher_checks():
+    """The self-updater, against a fake GitHub on localhost. Stdlib only."""
+    print("\n15. launcher: updates itself, never touches keys or recordings", flush=True)
+    import http.server
+    import io
+    import tempfile
+    import threading
+    import zipfile
+    import launcher
+
+    def make_zip(files, root="querly-live-abc123/"):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            for name, data in files.items():
+                info = zipfile.ZipInfo(root + name)
+                info.external_attr = (0o755 if name.endswith(".command") else 0o644) << 16
+                archive.writestr(info, data)
+        return buffer.getvalue()
+
+    served = {"sha": "1111111", "zip": b"", "hits": []}
+
+    class FakeGitHub(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            served["hits"].append(self.path)
+            if "/commits/" in self.path:
+                body = json.dumps({"sha": served["sha"],
+                                   "commit": {"message": "v11.2: test update\n\nmore"}})
+                kind = "application/json"
+            else:
+                body, kind = served["zip"], "application/zip"
+            data = body.encode() if isinstance(body, str) else body
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeGitHub)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = "http://127.0.0.1:%d" % server.server_address[1]
+    saved_here = launcher.HERE
+    saved_env = {k: os.environ.get(k) for k in ("QUERLY_UPDATE_API", "QUERLY_UPDATE_ZIP")}
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            launcher.HERE = home
+            (home / "app.py").write_text("old app", encoding="utf-8")
+            (home / "same.txt").write_text("unchanged", encoding="utf-8")
+            (home / ".env").write_text("SARVAM_API_KEY=my-secret", encoding="utf-8")
+            (home / "sessions").mkdir()
+            (home / "sessions" / "audio.wav").write_bytes(b"RIFF")
+            (home / "my_notes.txt").write_text("mine", encoding="utf-8")
+            os.utime(home / "same.txt", (1_000_000, 1_000_000))
+
+            check("no update source configured: starts without updating",
+                  launcher.update() is False)
+            (home / "update.json").write_text('{"repo": "tanmay/querly-live"}', "utf-8")
+            os.environ["QUERLY_UPDATE_API"] = "http://127.0.0.1:9"   # nothing listens
+            os.environ["QUERLY_UPDATE_ZIP"] = "http://127.0.0.1:9"
+            check("GitHub unreachable: starts the version it has", launcher.update() is False)
+
+            os.environ["QUERLY_UPDATE_API"] = url
+            os.environ["QUERLY_UPDATE_ZIP"] = url
+            served["zip"] = make_zip({
+                "app.py": "new app", "same.txt": "unchanged", "static/index.html": "page",
+                ".env": "SARVAM_API_KEY=overwritten", "sessions/audio.wav": "gone",
+                "Querly.command": "#!/bin/bash", "../escape.txt": "outside"})
+            check("a newer commit is downloaded and applied", launcher.update() is True)
+            check("changed and new files are written",
+                  (home / "app.py").read_text("utf-8") == "new app"
+                  and (home / "static" / "index.html").read_text("utf-8") == "page")
+            check("the user's .env (keys) is never overwritten",
+                  (home / ".env").read_text("utf-8") == "SARVAM_API_KEY=my-secret")
+            check("recordings in sessions/ are never touched",
+                  (home / "sessions" / "audio.wav").read_bytes() == b"RIFF")
+            check("files that exist only locally are kept",
+                  (home / "my_notes.txt").exists())
+            check("an unchanged file is not rewritten",
+                  (home / "same.txt").stat().st_mtime == 1_000_000)
+            check("a path outside the folder in the zip is ignored",
+                  not (home.parent / "escape.txt").exists())
+            check("Querly.command stays executable (Mac; always true on Windows)",
+                  os.name == "nt" or os.access(home / "Querly.command", os.X_OK))
+            check("the version it updated to is recorded",
+                  (home / ".querly_version").read_text("utf-8").strip() == "1111111")
+            served["hits"].clear()
+            check("already up to date: nothing is downloaded",
+                  launcher.update() is False
+                  and not any("/zip/" in h for h in served["hits"]), served["hits"])
+    finally:
+        launcher.HERE = saved_here
+        for key, value in saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        server.shutdown()
+
+
 def fixture_checks():
     """v11: the three conversations Tanmay tested, replayed through the engine with the
     fake model. This proves the plumbing (guards, categories, stop flush, scoring); the
@@ -1141,6 +1243,7 @@ async def run(port, mock_port):
     retrieval_unit_checks()
     research_unit_checks()
     claim_engine_checks()
+    launcher_checks()
     probe_checks()
     # blocking HTTP against the in-process fakes: keep the loop free
     await asyncio.to_thread(industry_checks)
