@@ -1,0 +1,5 @@
+sessions/
+__pycache__/
+.env
+*.pyc
+samples/
