@@ -51,7 +51,7 @@ Verified in the sandbox:
 **Not run here (please run on Windows):**
 - The full `selftest.py`. The sandbox has no FastAPI or websockets and no network to install
   them, so the socket scenarios, including the new stop-flush one, have not been run.
-  Expected: `ALL 195 CHECKS PASSED`.
+  Expected: `ALL 197 CHECKS PASSED`.
 - `python eval_claims.py` against the **real** Sarvam model. That is the number that matters;
   the fake model only proves the plumbing.
 
@@ -82,6 +82,22 @@ four of them fail on v11.
   untouched, unchanged files not rewritten, zip paths outside the folder ignored, offline
   start). `install.ps1` and `Querly.bat` could not be run in the sandbox, which has no
   Windows; they need one real install to confirm.
+
+## v11.3: the mic works again after stop, without reloading
+
+Reported by Vignesh: after stopping, clicking the mic did nothing until the page was
+reloaded. Two bugs, both present since the original version:
+
+- `stop()` set `state.stopping = true` and never set it back, and the mic button's click
+  handler ignores clicks while stopping. So every click after the first stop was ignored.
+- The server numbers lines `1:0, 1:1, ...` from scratch in every session, so once the
+  button worked, session 2's first line would have **overwritten** session 1's first line,
+  and session 1's late checks would have flagged session 2's lines. Every message is now
+  tagged with the page's own session number.
+
+Tests: `tests/page_restart.js` runs three sessions in a row on the real page in a browser
+(the server is faked inside the browser): 5/5 pass, 3 fail on v11.2. Two `selftest.py`
+checks guard the same thing without a browser; both fail on v11.2.
 
 ## Not changed
 

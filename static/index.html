@@ -571,6 +571,7 @@ const state = {
   demo: new URLSearchParams(location.search).has("demo"),
   hasKey: true,
   stopping: false,
+  sessionNo: 0,      // counts sessions on this page; line keys restart at 1:0 each time
   notesAt: 0,        // when the page last received notes
   notesBusy: false,  // an update is in flight
   lookupQuery: "",   // the last "worth looking up" line
@@ -1071,6 +1072,20 @@ function checkNow() {
 setInterval(updateStale, 1000);
 
 /* ------------------------------------------------------------ server events */
+// The server numbers lines "gen:idx" from 1:0 again in every session, so a second
+// session's first line had the same key as the first session's and overwrote it.
+// Every message is tagged with the page's own session number before it is handled.
+function tagSession(message, sessionNo) {
+  if (!message || !sessionNo) return message;
+  if (message.gen !== undefined && message.gen !== null) {
+    message.gen = sessionNo + "/" + message.gen;
+  }
+  (message.items || []).forEach(item => {
+    if (item && item.key) item.key = sessionNo + "/" + item.key;
+  });
+  return message;
+}
+
 function handle(message) {
   switch (message.type) {
     case "started":
@@ -1129,9 +1144,6 @@ function handle(message) {
       toast(message.message, 12000);
       setStatus("disconnected", "bad");
       if (!state.stopping) stop(true);
-      break;
-    case "final_checks_done":
-      finishFinalChecks();
       break;
     case "closed":
       if (message.session) {
@@ -1231,6 +1243,7 @@ async function start() {
   if (state.running || state.starting) return;
   state.starting = true;
   state.stopping = false;
+  const sessionNo = ++state.sessionNo;
   state.lastPartial = null;
   els.record.disabled = true;
   setStatus("connecting", "warn");
@@ -1252,7 +1265,9 @@ async function start() {
     ws.onmessage = (event) => {
       let message;
       try { message = JSON.parse(event.data); } catch (e) { return; }
-      handle(message);
+      // "done" closes the socket it came from, never a newer session's
+      if (message && message.type === "final_checks_done") { finishFinalChecks(ws); return; }
+      handle(tagSession(message, sessionNo));
     };
     ws.onclose = () => {
       if (state.running && !state.stopping) {
@@ -1327,8 +1342,8 @@ async function stop(silent) {
       // The server is checking what was said since the last cycle. Keep listening
       // (results render as usual) until it says it is done, or 50 s at most.
       state.finalWs = ws;
-      state.finalTimer = setTimeout(finishFinalChecks, 50000);
-      ws.onclose = () => finishFinalChecks();
+      state.finalTimer = setTimeout(() => finishFinalChecks(ws), 50000);
+      ws.onclose = () => finishFinalChecks(ws);
     } else {
       try { ws.close(); } catch (e) {}
     }
@@ -1338,13 +1353,18 @@ async function stop(silent) {
   if (finalChecks && state.finalWs) setStatus("checking the last claims\u2026", "warn");
   else if (!silent) setStatus("idle", "");
   els.timer.textContent = "00:00";
+  // Stopping is over. Before this line existed the flag stayed true for good, and
+  // toggle() ignored every later click: the mic only worked again after a reload.
+  state.stopping = false;
 }
 
-function finishFinalChecks() {
-  const ws = state.finalWs;
+function finishFinalChecks(ws) {
+  ws = ws || state.finalWs;
   if (!ws) return;
-  state.finalWs = null;
-  clearTimeout(state.finalTimer);
+  if (state.finalWs === ws) {
+    state.finalWs = null;
+    clearTimeout(state.finalTimer);
+  }
   try { ws.close(); } catch (e) {}
   if (!state.running && !state.starting) setStatus("idle", "");
 }

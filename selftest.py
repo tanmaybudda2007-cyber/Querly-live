@@ -828,6 +828,26 @@ def claim_engine_checks():
           == "70% kahan se?")
 
 
+def page_checks():
+    """The page's own start/stop logic, read from static/index.html. The full browser
+    test is tests/page_restart.js (needs Node + Playwright); these catch the regression
+    without a browser."""
+    print("\n10c. page: the mic works again after stop, sessions do not overwrite", flush=True)
+    import re
+    page = (HERE / "static" / "index.html").read_text(encoding="utf-8")
+    stop = re.search(r"async function stop\(silent\) \{(.*?)\n\}\n", page, re.S)
+    body = stop.group(1) if stop else ""
+    sets = body.find("state.stopping = true")
+    clears = body.rfind("state.stopping = false")
+    check("stop() clears its 'stopping' flag when it finishes "
+          "(else every later mic click is ignored until reload)",
+          sets >= 0 and clears > sets and "await" not in body[clears:], body[-300:])
+    check("every message is tagged with the page's session number "
+          "(else session 2's line 1:0 overwrites session 1's)",
+          "handle(tagSession(message, sessionNo))" in page
+          and "const sessionNo = ++state.sessionNo" in page)
+
+
 def launcher_checks():
     """The self-updater, against a fake GitHub on localhost. Stdlib only."""
     print("\n15. launcher: updates itself, never touches keys or recordings", flush=True)
@@ -1243,6 +1263,7 @@ async def run(port, mock_port):
     retrieval_unit_checks()
     research_unit_checks()
     claim_engine_checks()
+    page_checks()
     launcher_checks()
     probe_checks()
     # blocking HTTP against the in-process fakes: keep the loop free
